@@ -1,7 +1,7 @@
 import { DurableObject } from 'cloudflare:workers';
 import { buildPushPayload } from '@block65/webcrypto-web-push';
 import { currentMemberLabel, MAX_PARTICIPANTS, ROOM_PATTERN, type ServerMessage } from '../shared/protocol';
-import { EMPTY_ROOM_EXPIRY_MS, emptyRoom, joinRoom, nextOfflineEviction, reconcilePresence, setChoice, setName, updateEmptySince, validPushSubscription, type RoomState, type Member } from './state';
+import { addChatMessage, EMPTY_ROOM_EXPIRY_MS, emptyRoom, joinRoom, nextOfflineEviction, reconcilePresence, setChoice, setName, updateEmptySince, validPushSubscription, type RoomState, type Member } from './state';
 import { emptyVoiceUsage, recordVoiceUsage, usedVoiceMinutes, type VoiceUsageState } from './voice-usage';
 
 interface Env {
@@ -18,7 +18,7 @@ interface Env {
   VOICE_ADMIN_PASSWORD?: string;
   VOICE_MONTHLY_LIMIT_MINUTES?: string;
 }
-interface Attachment { memberId?: string; lastSeen: number; visible: boolean; lastChange?: number }
+interface Attachment { memberId?: string; lastSeen: number; visible: boolean; lastChange?: number; lastChat?: number }
 const HEARTBEAT_TIMEOUT = 25_000;
 const CHECK_INTERVAL = 5_000;
 const DEFAULT_VOICE_MONTHLY_LIMIT_MINUTES = 7_500;
@@ -228,7 +228,7 @@ export class Room extends DurableObject<Env> {
     const members = this.room.members.map(({ id, slot, choice, name, voiceJoined, voiceMuted }) => ({ id, slot, choice, name, online: online.has(id), voiceJoined: online.has(id) && !!voiceJoined, voiceMuted: !!voiceMuted }));
     for (const ws of sockets) {
       const selfId = this.attachment(ws).memberId;
-      if (selfId) this.send(ws, { type: 'snapshot', selfId, members, revision: this.room.revision });
+      if (selfId) this.send(ws, { type: 'snapshot', selfId, members, messages: this.room.messages || [], revision: this.room.revision });
     }
   }
 
@@ -430,6 +430,17 @@ export class Room extends DurableObject<Env> {
         if (setName(this.room, member.id, data.name)) { await this.save(); this.broadcast(); }
       } catch (error) {
         this.fail(ws, 'INVALID_NAME', error instanceof Error && error.message === 'NAME_TAKEN' ? '이미 사용 중인 이름입니다.' : '이름은 16자 이내로 입력해 주세요.');
+      }
+    } else if (data.type === 'chat') {
+      if (Date.now() - (attachment.lastChat || 0) < 700) return this.fail(ws, 'RATE_LIMITED', '메시지는 잠시 후 다시 보내 주세요.');
+      try {
+        addChatMessage(this.room, member.id, data.text);
+        attachment.lastChat = Date.now();
+        ws.serializeAttachment(attachment);
+        await this.save();
+        this.broadcast();
+      } catch {
+        this.fail(ws, 'INVALID_CHAT', '메시지는 1자 이상 200자 이내로 입력해 주세요.');
       }
     } else if (data.type === 'choice') {
       if (data.choice !== 'YES' && data.choice !== 'NO') return this.fail(ws, 'INVALID_CHOICE', 'YES 또는 NO를 선택해 주세요.');

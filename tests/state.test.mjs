@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { EMPTY_ROOM_EXPIRY_MS, OFFLINE_EVICTION_MS, emptyRoom, joinRoom, nextOfflineEviction, reconcilePresence, setChoice, setName, updateEmptySince, validPushSubscription } from '../worker/state.ts';
+import { addChatMessage, EMPTY_ROOM_EXPIRY_MS, OFFLINE_EVICTION_MS, emptyRoom, joinRoom, nextOfflineEviction, reconcilePresence, setChoice, setName, updateEmptySince, validPushSubscription } from '../worker/state.ts';
 import { MAX_PARTICIPANTS, ROOM_PATTERN, currentMemberLabel, formatRoom, memberLabel, normalizeRoom } from '../shared/protocol.ts';
 
 test('Only four digit room codes are accepted and displayed', () => {
@@ -40,6 +40,18 @@ test('A room has the configured participant slots; the same credential rejoins e
   assert.throws(() => joinRoom(room, 'extra'), /ROOM_FULL/);
   assert.equal(joinRoom(room, 'first').id, first.id);
   assert.equal(room.members.length, MAX_PARTICIPANTS);
+});
+
+test('Chat keeps the latest 50 safe text messages with the sender label', () => {
+  const room = emptyRoom();
+  const member = joinRoom(room, 'sender');
+  setName(room, member.id, '고릴라');
+  for (let index = 0; index < 52; index++) addChatMessage(room, member.id, `메시지 ${index}`, index);
+  assert.equal(room.messages.length, 50);
+  assert.equal(room.messages[0].text, '메시지 2');
+  assert.equal(room.messages[49].senderLabel, '#1 고릴라');
+  assert.throws(() => addChatMessage(room, member.id, '   '), /INVALID_CHAT/);
+  assert.throws(() => addChatMessage(room, member.id, '가'.repeat(201)), /INVALID_CHAT/);
 });
 
 test('A room remains available for twenty minutes after its last active member leaves', () => {

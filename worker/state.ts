@@ -1,4 +1,4 @@
-import { MAX_PARTICIPANTS, type Choice } from '../shared/protocol.ts';
+import { currentMemberLabel, MAX_PARTICIPANTS, type ChatMessage, type Choice } from '../shared/protocol.ts';
 
 export interface Member {
   id: string; token: string; slot: number; choice: Choice | null; name?: string; offlineSince?: number;
@@ -7,8 +7,8 @@ export interface Member {
   voice?: { id: string; token: string; expiresAt: number };
   voiceJoined?: boolean; voiceMuted?: boolean;
 }
-export interface RoomState { members: Member[]; nextSlot: number; revision: number; lastActivity: number; emptySince?: number; voiceMeetingId?: string }
-export const emptyRoom = (): RoomState => { const now = Date.now(); return { members: [], nextSlot: 1, revision: 0, lastActivity: now, emptySince: now }; };
+export interface RoomState { members: Member[]; messages?: ChatMessage[]; nextSlot: number; revision: number; lastActivity: number; emptySince?: number; voiceMeetingId?: string }
+export const emptyRoom = (): RoomState => { const now = Date.now(); return { members: [], messages: [], nextSlot: 1, revision: 0, lastActivity: now, emptySince: now }; };
 export const OFFLINE_EVICTION_MS = 10 * 60 * 1000;
 export const EMPTY_ROOM_EXPIRY_MS = 20 * 60 * 1000;
 
@@ -82,6 +82,22 @@ export function setName(state: RoomState, id: string, input: unknown): boolean {
   state.revision++;
   state.lastActivity = Date.now();
   return true;
+}
+
+export function addChatMessage(state: RoomState, memberId: string, input: unknown, now = Date.now()): ChatMessage {
+  if (typeof input !== 'string') throw new Error('INVALID_CHAT');
+  const text = input.trim();
+  if (!text || [...text].length > 200 || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/u.test(text)) throw new Error('INVALID_CHAT');
+  const member = state.members.find(item => item.id === memberId);
+  if (!member) throw new Error('UNAUTHORIZED');
+  const message: ChatMessage = {
+    id: crypto.randomUUID(), memberId, text, createdAt: now,
+    senderLabel: currentMemberLabel(state.members, memberId, '상대방'),
+  };
+  state.messages = [...(state.messages || []), message].slice(-50);
+  state.revision++;
+  state.lastActivity = now;
+  return message;
 }
 
 export function validPushSubscription(value: unknown): value is NonNullable<Member['push']> {

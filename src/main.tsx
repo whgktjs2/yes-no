@@ -1,13 +1,13 @@
-import { StrictMode, useCallback, useEffect, useState } from 'react';
+import { StrictMode, useCallback, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { API_URL, peerLabel, storageGet, storageRemove, storageSet, useRoom } from './connection';
 import { emptyPeerOrder, nextDemotionAt, reconcilePeerOrder } from './peer-order';
 import { VoiceControls } from './voice';
 import { Admin } from './admin';
-import { currentMemberLabel, formatRoom, MAX_PARTICIPANTS, normalizeRoom, ROOM_PATTERN, type MemberView } from '../shared/protocol';
+import { currentMemberLabel, formatRoom, MAX_PARTICIPANTS, normalizeRoom, ROOM_PATTERN, type ChatMessage, type MemberView } from '../shared/protocol';
 import './styles.css';
 
-function Icon({ name }: { name: 'copy' | 'bell' | 'exit' | 'arrow' | 'close' | 'edit' | 'mic' }) {
+function Icon({ name }: { name: 'copy' | 'bell' | 'exit' | 'arrow' | 'close' | 'edit' | 'mic' | 'chat' | 'send' }) {
   const paths = {
     copy: <><rect x="8" y="8" width="12" height="12" rx="3" /><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3" /></>,
     bell: <><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4" /></>,
@@ -16,8 +16,35 @@ function Icon({ name }: { name: 'copy' | 'bell' | 'exit' | 'arrow' | 'close' | '
     close: <path d="m6 6 12 12M18 6 6 18" />,
     edit: <><path d="M4 20h4l11-11-4-4L4 16v4ZM13 7l4 4" /></>,
     mic: <><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5 11a7 7 0 0 0 14 0M12 18v3M9 21h6" /></>,
+    chat: <path d="M21 15a4 4 0 0 1-4 4H8l-5 3V7a4 4 0 0 1 4-4h10a4 4 0 0 1 4 4v8Z" />,
+    send: <><path d="m22 2-7 20-4-9-9-4 20-7Z" /><path d="M22 2 11 13" /></>,
   };
   return <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{paths[name]}</svg>;
+}
+
+function ChatPanel({ messages, selfId, connected, send, onClose }: {
+  messages: ChatMessage[]; selfId: string | null; connected: boolean;
+  send: (message: unknown) => boolean; onClose: () => void;
+}) {
+  const [text, setText] = useState('');
+  const listRef = useRef<HTMLDivElement>(null);
+  useEffect(() => { listRef.current?.scrollTo({ top: listRef.current.scrollHeight }); }, [messages.length]);
+  const submit = (event: React.FormEvent) => {
+    event.preventDefault();
+    const value = text.trim();
+    if (!value || [...value].length > 200 || !connected) return;
+    if (send({ type: 'chat', text: value })) setText('');
+  };
+  return <aside className="chat-panel" role="dialog" aria-modal="false" aria-labelledby="chat-title">
+    <header><div><h2 id="chat-title">방 채팅</h2><span>최근 메시지 50개</span></div><button className="icon-button" onClick={onClose} aria-label="채팅 닫기"><Icon name="close" /></button></header>
+    <div className="chat-list" ref={listRef} aria-live="polite">
+      {messages.length ? messages.map(message => { const mine = message.memberId === selfId; const senderLabel = mine && message.senderLabel.endsWith(' 상대방') ? `${message.senderLabel.slice(0, -3)}나` : message.senderLabel; return <article key={message.id} className={`chat-message ${mine ? 'mine' : ''}`}>
+        <div><strong>{senderLabel}</strong><time dateTime={new Date(message.createdAt).toISOString()}>{new Date(message.createdAt).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' })}</time></div>
+        <p>{message.text}</p>
+      </article> }) : <p className="chat-empty">아직 메시지가 없습니다.<br />먼저 짧은 인사를 보내 보세요.</p>}
+    </div>
+    <form className="chat-form" onSubmit={submit}><textarea value={text} onChange={event => setText(event.target.value)} onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }} maxLength={200} rows={2} placeholder={connected ? '메시지를 입력하세요' : '연결을 확인하고 있어요'} disabled={!connected} aria-label="채팅 메시지" /><button type="submit" disabled={!connected || !text.trim()} aria-label="메시지 보내기"><Icon name="send" /></button><small>{[...text].length}/200</small></form>
+  </aside>;
 }
 
 function readRoom() {
@@ -54,6 +81,9 @@ function App() {
   const [speakingIds, setSpeakingIds] = useState<Set<string>>(new Set());
   const [pushKey, setPushKey] = useState<string | null>(null);
   const [pushBusy, setPushBusy] = useState(false);
+  const [chatOpen, setChatOpen] = useState(false);
+  const [lastReadMessageId, setLastReadMessageId] = useState<string | null>(null);
+  const initializedChat = useRef(false);
   const notify = useCallback((text: string) => {
     const id = Date.now() + Math.random();
     setToasts(items => [...items.slice(-2), { id, text }]);
@@ -63,6 +93,20 @@ function App() {
   const { snapshot, status, error, pending, pushOn } = connection;
   const online = status === 'connected';
   const self = snapshot?.members.find(m => m.id === snapshot.selfId);
+  const messages = snapshot?.messages || [];
+  useEffect(() => {
+    initializedChat.current = false;
+    setLastReadMessageId(null);
+    setChatOpen(false);
+  }, [room]);
+  useEffect(() => {
+    if (!snapshot) return;
+    const latestId = messages.at(-1)?.id || '__empty__';
+    if (!initializedChat.current) { initializedChat.current = true; setLastReadMessageId(latestId); return; }
+    if (chatOpen) setLastReadMessageId(latestId);
+  }, [snapshot, chatOpen, messages.length]);
+  const readIndex = lastReadMessageId === '__empty__' ? -1 : messages.findIndex(message => message.id === lastReadMessageId);
+  const unreadMessages = !initializedChat.current || !messages.length ? 0 : readIndex < 0 ? messages.length : messages.length - readIndex - 1;
   const [peerOrder, setPeerOrder] = useState(emptyPeerOrder);
   useEffect(() => {
     setPeerOrder(previous => reconcilePeerOrder(previous, room, snapshot, Date.now()));
@@ -162,6 +206,7 @@ function App() {
       {room ? <>
         <button className="room-code" onClick={share} aria-label="방 코드와 초대 링크 복사">{formatRoom(room)}<Icon name="copy" /></button>
         <div className="toolbar"><span className={`connection-indicator ${online ? 'is-online' : ''}`}><i />{online ? `${snapshot?.members.filter(m => m.online).length || 1}/${MAX_PARTICIPANTS} 연결됨` : status === 'error' ? '접속 확인' : status === 'offline' ? '연결 끊김' : '연결 중'}</span>
+          <button className={`icon-button chat-toggle ${chatOpen ? 'active' : ''}`} onClick={() => setChatOpen(open => !open)} disabled={!snapshot} aria-label={chatOpen ? '채팅 닫기' : `채팅 열기${unreadMessages ? `, 새 메시지 ${unreadMessages}개` : ''}`} title="방 채팅" aria-pressed={chatOpen}><Icon name="chat" />{unreadMessages > 0 && <span className="unread-badge">{Math.min(unreadMessages, 99)}</span>}</button>
           <button className={`icon-button ${pushOn ? 'active' : ''}`} onClick={togglePush} disabled={!online || pushBusy} aria-label={pushOn ? '알림 끄기' : '알림 켜기'} title={pushOn ? '알림 켜짐' : '알림 켜기'} aria-pressed={pushOn}><Icon name="bell" /></button>
           <button className="icon-button" onClick={() => setDialog('leave')} aria-label="방 나가기" title="방 나가기"><Icon name="exit" /></button>
         </div>
@@ -192,6 +237,7 @@ function App() {
         </StatusPanel>
       </div>
       <footer className="room-footer"><span><i className={online ? 'live-dot' : 'offline-dot'} />{online ? '서로의 지금을 실시간으로' : '연결을 확인하고 있어요. 잠시만 기다려 주세요.'}</span><VoiceControls room={room} connected={online} enabled={connection.voiceEnabled} selfId={self?.id || null} send={connection.send} onSpeakingChange={setSpeakingIds} /><button onClick={share}>초대 링크 복사 <Icon name="copy" /></button></footer>
+      {chatOpen && <ChatPanel messages={messages} selfId={self?.id || null} connected={online} send={connection.send} onClose={() => setChatOpen(false)} />}
     </>}
 
     <div className="toast-stack" role="status" aria-live="polite" aria-atomic="false">{toasts.map(t => <div className="toast" key={t.id}><span className="toast-dot" />{t.text}</div>)}</div>
