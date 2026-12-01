@@ -27,6 +27,9 @@ export function VoiceControls({ room, connected, enabled, selfId, send, onSpeaki
   const audioContextRef = useRef<AudioContext | null>(null);
   const remoteAudioContextRef = useRef<AudioContext | null>(null);
   const generation = useRef(0);
+  const connectingRef = useRef(false);
+  const manualLeaveRef = useRef(false);
+  const recoveringRef = useRef(false);
   const remoteSpeakers = useRef(new Set<string>());
   const localSpeaking = useRef(false);
 
@@ -36,7 +39,10 @@ export function VoiceControls({ room, connected, enabled, selfId, send, onSpeaki
     onSpeakingChange(ids);
   };
 
-  const leave = () => {
+  const leave = (manual = true) => {
+    manualLeaveRef.current = manual;
+    connectingRef.current = false;
+    recoveringRef.current = false;
     remoteSpeakers.current.clear();
     localSpeaking.current = false;
     onSpeakingChange(new Set());
@@ -51,7 +57,7 @@ export function VoiceControls({ room, connected, enabled, selfId, send, onSpeaki
   };
 
   useEffect(() => {
-    if (!connected || !enabled) leave();
+    if (!connected || !enabled) leave(false);
   }, [connected, enabled, room]);
   useEffect(() => () => { generation.current++; if (meetingRef.current) void meetingRef.current.leave().catch(() => {}); }, [room]);
 
@@ -143,36 +149,74 @@ export function VoiceControls({ room, connected, enabled, selfId, send, onSpeaki
     };
   }, [meeting, muted, selfId, onSpeakingChange]);
 
-  const join = async () => {
-    if (!connected || !enabled || status === 'joining') return;
+  const join = async (automatic = false) => {
+    if (!connected || !enabled || connectingRef.current) return;
+    connectingRef.current = true;
+    manualLeaveRef.current = false;
+    recoveringRef.current = automatic;
     const currentGeneration = ++generation.current;
     setStatus('joining');
     setError('');
-    let client: Meeting | null = null;
-    try {
-      const response = await fetch(`${API_URL}/api/rooms/${room}/voice`, {
-        method: 'POST', headers: { 'X-Room-Token': tokenFor(room) }, signal: AbortSignal.timeout(15_000),
-      });
-      const data = await response.json() as { authToken?: string; error?: string };
-      if (!response.ok || !data.authToken) throw new Error(data.error || '음성 참여 토큰을 받지 못했습니다.');
-      client = await RealtimeKitClient.init({ authToken: data.authToken,
-        defaults: { audio: false, video: false, autoSwitchAudioDevice: true } });
-      if (generation.current !== currentGeneration) { await client.leave().catch(() => {}); return; }
-      await client.join();
-      if (generation.current !== currentGeneration) { await client.leave().catch(() => {}); return; }
-      await client.self.disableAudio();
-      meetingRef.current = client;
-      setMeeting(client);
-      setMuted(true);
-      setStatus('joined');
-      send({ type: 'voice', joined: true, muted: true });
-    } catch (cause) {
-      if (client) await client.leave().catch(() => {});
-      if (generation.current !== currentGeneration) return;
-      setError(cause instanceof Error ? cause.message : '음성 연결에 실패했습니다.');
-      setStatus('error');
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      let client: Meeting | null = null;
+      try {
+        if (attempt > 1) setError(`음성 자동 재연결 중 (${attempt}/3)`);
+        const response = await fetch(`${API_URL}/api/rooms/${room}/voice`, {
+          method: 'POST', headers: { 'X-Room-Token': tokenFor(room) }, signal: AbortSignal.timeout(15_000),
+        });
+        const data = await response.json() as { authToken?: string; error?: string };
+        if (!response.ok || !data.authToken) throw new Error(data.error || '음성 참여 토큰을 받지 못했습니다.');
+        client = await RealtimeKitClient.init({ authToken: data.authToken,
+          defaults: { audio: false, video: false, autoSwitchAudioDevice: true } });
+        if (generation.current !== currentGeneration) { await client.leave().catch(() => {}); return; }
+        await client.join();
+        if (generation.current !== currentGeneration) { await client.leave().catch(() => {}); return; }
+        await client.self.disableAudio();
+        meetingRef.current = client;
+        setMeeting(client);
+        setMuted(true);
+        setStatus('joined');
+        setError('');
+        send({ type: 'voice', joined: true, muted: true });
+        recoveringRef.current = false;
+        connectingRef.current = false;
+        return;
+      } catch (cause) {
+        if (client) await client.leave().catch(() => {});
+        if (generation.current !== currentGeneration) return;
+        if (attempt < 3) {
+          await new Promise(resolve => setTimeout(resolve, attempt * 1_000));
+          continue;
+        }
+        setError(cause instanceof Error ? `${cause.message} 자동 재연결을 3회 시도했습니다.` : '음성 자동 재연결을 3회 시도했지만 실패했습니다.');
+        setStatus('error');
+      }
     }
+    recoveringRef.current = false;
+    connectingRef.current = false;
   };
+
+  useEffect(() => {
+    if (!meeting) return;
+    const recover = () => {
+      if (manualLeaveRef.current || recoveringRef.current || connectingRef.current) return;
+      recoveringRef.current = true;
+      meetingRef.current = null;
+      setMeeting(null);
+      setMuted(true);
+      send({ type: 'voice', joined: false, muted: true });
+      void meeting.leave().catch(() => {});
+      void join(true);
+    };
+    const onSocket = ({ state }: { state: string }) => { if (state === 'failed') recover(); };
+    const onRoomLeft = ({ state }: { state: string }) => { if (state === 'disconnected' || state === 'failed') recover(); };
+    meeting.meta.on('socketConnectionUpdate', onSocket);
+    meeting.self.on('roomLeft', onRoomLeft);
+    return () => {
+      meeting.meta.off('socketConnectionUpdate', onSocket);
+      meeting.self.off('roomLeft', onRoomLeft);
+    };
+  }, [meeting, connected, enabled, room]);
 
   const toggleMic = async () => {
     const client = meetingRef.current;
@@ -203,11 +247,11 @@ export function VoiceControls({ room, connected, enabled, selfId, send, onSpeaki
       <button className={`voice-button mic-button ${muted ? '' : 'mic-active'}`} type="button" onClick={toggleMic} aria-pressed={!muted}>
         <VoiceIcon name={muted ? 'mic' : 'micOff'} /><span>{muted ? '마이크 켜기' : '마이크 끄기'}</span>
       </button>
-      <button className="voice-button leave-voice" type="button" onClick={leave}>
+      <button className="voice-button leave-voice" type="button" onClick={() => leave(true)}>
         <VoiceIcon name="leave" /><span>나가기</span>
       </button>
-    </> : <button className="voice-button join-voice" type="button" onClick={join} disabled={!connected || status === 'joining'}>
-      <VoiceIcon name="headset" /><span>{status === 'joining' ? '연결 중…' : status === 'error' ? '다시 연결' : '음성 참여'}</span>
+    </> : <button className="voice-button join-voice" type="button" onClick={() => void join(false)} disabled={!connected || status === 'joining'}>
+      <VoiceIcon name="headset" /><span>{status === 'joining' ? '연결 중…' : status === 'error' ? '음성 다시 연결' : '음성 참여'}</span>
     </button>}
     {error && <span className="voice-error" role="alert"><strong>음성 연결 오류</strong>{error}</span>}
   </div>;

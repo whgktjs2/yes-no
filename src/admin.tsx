@@ -6,7 +6,7 @@ export function Admin() {
   const [authenticated, setAuthenticated] = useState(false);
   const [enabled, setEnabled] = useState(false);
   const [usedMinutes, setUsedMinutes] = useState(0);
-  const [limitMinutes, setLimitMinutes] = useState(5000);
+  const [limitMinutes, setLimitMinutes] = useState(7500);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
