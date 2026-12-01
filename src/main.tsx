@@ -7,7 +7,7 @@ import { Admin } from './admin';
 import { currentMemberLabel, formatRoom, MAX_PARTICIPANTS, normalizeRoom, ROOM_PATTERN, type MemberView } from '../shared/protocol';
 import './styles.css';
 
-function Icon({ name }: { name: 'copy' | 'bell' | 'exit' | 'arrow' | 'close' | 'edit' }) {
+function Icon({ name }: { name: 'copy' | 'bell' | 'exit' | 'arrow' | 'close' | 'edit' | 'mic' }) {
   const paths = {
     copy: <><rect x="8" y="8" width="12" height="12" rx="3" /><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3" /></>,
     bell: <><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4" /></>,
@@ -15,6 +15,7 @@ function Icon({ name }: { name: 'copy' | 'bell' | 'exit' | 'arrow' | 'close' | '
     arrow: <path d="M4 12h16m-6-6 6 6-6 6" />,
     close: <path d="m6 6 12 12M18 6 6 18" />,
     edit: <><path d="M4 20h4l11-11-4-4L4 16v4ZM13 7l4 4" /></>,
+    mic: <><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5 11a7 7 0 0 0 14 0M12 18v3M9 21h6" /></>,
   };
   return <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{paths[name]}</svg>;
 }
@@ -32,10 +33,11 @@ function StatusPanel({ member, label, connected, speaking = false, mine = false,
 }) {
   const available = connected && (mine || member?.online);
   const value = available ? member?.choice : null;
+  const isSpeaking = Boolean(speaking && available && member?.voiceJoined && !member.voiceMuted);
   const text = !connected ? (mine ? '연결 끊김' : '상태 확인 중') : !member ? '상대방 기다리는 중' : !available ? '연결 끊김' : value || '선택 전';
   const displayName = member?.name || (mine ? '나' : '상대방');
-  return <section className={`status-panel ${value?.toLowerCase() || 'neutral'} ${mine ? 'mine' : 'peer'} ${speaking && available && member?.voiceJoined && !member.voiceMuted ? 'speaking' : ''}`} aria-label={`${label} 상태`}>
-    <div className="panel-top">{mine ? <button className="panel-label name-trigger" type="button" onClick={onRename} disabled={!connected} aria-label={`${label} 이름 변경`} title="내 이름 변경">{label}</button> : <span className="panel-label">{label}</span>}<span className="panel-actions">{available && member?.voiceJoined && <span className="voice-badge">{member.voiceMuted ? '음성 참여' : '마이크 켜짐'}</span>}{mine && <button className="edit-name" type="button" onClick={onRename} disabled={!connected} aria-label="내 이름 변경" title="내 이름 변경"><Icon name="edit" /></button>}<span className={`status-dot ${available && member ? 'on' : ''}`} aria-label={available && member ? '연결됨' : '연결 안 됨'} /></span></div>
+  return <section className={`status-panel ${value?.toLowerCase() || 'neutral'} ${mine ? 'mine' : 'peer'}`} aria-label={`${label} 상태`}>
+    <div className="panel-top"><span className="panel-identity">{mine ? <button className="panel-label name-trigger" type="button" onClick={onRename} disabled={!connected} aria-label={`${label} 이름 변경`} title="내 이름 변경">{label}</button> : <span className="panel-label">{label}</span>}{isSpeaking && <span className="speaking-indicator" role="status" aria-label={`${label} 말하는 중`} title="말하는 중"><Icon name="mic" /></span>}</span><span className="panel-actions">{available && member?.voiceJoined && <span className="voice-badge">{member.voiceMuted ? '음성 참여' : '마이크 켜짐'}</span>}{mine && <button className="edit-name" type="button" onClick={onRename} disabled={!connected} aria-label="내 이름 변경" title="내 이름 변경"><Icon name="edit" /></button>}<span className={`status-dot ${available && member ? 'on' : ''}`} aria-label={available && member ? '연결됨' : '연결 안 됨'} /></span></div>
     {value ? <div className="status-center"><strong className={`status-name ${[...displayName].length > 5 ? 'long-name' : ''}`} data-testid={mine ? 'my-status' : 'peer-status'} data-choice={value}>{displayName}</strong></div> : <div className="status-value status-text" data-testid={mine ? 'my-status' : 'peer-status'}>{text}</div>}
     {children}
   </section>;
