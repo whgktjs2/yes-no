@@ -14,23 +14,23 @@ test('Only four digit room codes are accepted and displayed', () => {
   assert.equal(formatRoom('4827'), '4827');
 });
 
-test('A display name replaces the default label while the join number stays visible', () => {
-  assert.equal(memberLabel({ slot: 1 }, '나'), '#1 나');
-  assert.equal(memberLabel({ slot: 1, name: 'dkd' }, '나'), '#1 dkd');
-  assert.equal(memberLabel({ slot: 2, name: '고릴라' }, '상대방'), '#2 고릴라');
+test('A display name replaces the default label without exposing the internal join number', () => {
+  assert.equal(memberLabel({ slot: 1 }, '나'), '나');
+  assert.equal(memberLabel({ slot: 1, name: 'dkd' }, '나'), 'dkd');
+  assert.equal(memberLabel({ slot: 2, name: '고릴라' }, '상대방'), '고릴라');
 });
 
-test('Display numbers follow the current members while keeping their original order', () => {
+test('Internal join numbers do not affect visible member labels', () => {
   const members = [
     { id: 'first', slot: 1 },
     { id: 'second', slot: 16, name: '고릴라' },
     { id: 'third', slot: 20 },
   ];
-  assert.equal(currentMemberLabel(members, 'first', '나'), '#1 나');
-  assert.equal(currentMemberLabel(members, 'second', '상대방'), '#2 고릴라');
-  assert.equal(currentMemberLabel(members, 'third', '상대방'), '#3 상대방');
-  assert.equal(currentMemberLabel(members.slice(1), 'second', '나'), '#1 고릴라');
-  assert.equal(currentMemberLabel(members.slice(1), 'third', '상대방'), '#2 상대방');
+  assert.equal(currentMemberLabel(members, 'first', '나'), '나');
+  assert.equal(currentMemberLabel(members, 'second', '상대방'), '고릴라');
+  assert.equal(currentMemberLabel(members, 'third', '상대방'), '상대방');
+  assert.equal(currentMemberLabel(members.slice(1), 'second', '나'), '고릴라');
+  assert.equal(currentMemberLabel(members.slice(1), 'third', '상대방'), '상대방');
 });
 
 test('A room has the configured participant slots; the same credential rejoins even when full', () => {
@@ -49,7 +49,7 @@ test('Chat keeps the latest 50 safe text messages with the sender label', () => 
   for (let index = 0; index < 52; index++) addChatMessage(room, member.id, `메시지 ${index}`, index);
   assert.equal(room.messages.length, 50);
   assert.equal(room.messages[0].text, '메시지 2');
-  assert.equal(room.messages[49].senderLabel, '#1 고릴라');
+  assert.equal(room.messages[49].senderLabel, '고릴라');
   assert.throws(() => addChatMessage(room, member.id, '   '), /INVALID_CHAT/);
   assert.throws(() => addChatMessage(room, member.id, '가'.repeat(201)), /INVALID_CHAT/);
 });

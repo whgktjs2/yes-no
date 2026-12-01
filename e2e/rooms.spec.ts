@@ -18,11 +18,11 @@ test('choices, optional names and disconnections stay in sync across four device
   const second = await participant(browser, url, { viewport: { width: 1024, height: 768 }, isMobile: true, hasTouch: true });
   const third = await participant(browser, url, { viewport: { width: 768, height: 1024 }, isMobile: true, hasTouch: true });
   const contexts = [second.context, third.context];
-  const peer = (slot: number) => page.locator('.peer').filter({ has: page.locator('.panel-label', { hasText: new RegExp(`^#${slot} `) }) });
+  const peer = (slot: number) => page.locator(`.peer[data-slot="${slot}"]`);
   try {
     await expect(page.getByTestId('peer-status')).toHaveCount(2);
     await expect(page.locator('.connection-indicator')).toContainText('3/15');
-    await expect(page.locator('.mine .panel-label')).toHaveText('#1 나');
+    await expect(page.locator('.mine .panel-label')).toHaveText('나');
     await page.getByRole('button', { name: 'YES', exact: true }).click();
     await expect(second.page.getByTestId('peer-status').first()).toHaveAttribute('data-choice', 'YES');
     await second.page.getByRole('button', { name: 'NO', exact: true }).click();
@@ -31,8 +31,8 @@ test('choices, optional names and disconnections stay in sync across four device
     await second.page.locator('.edit-name').click();
     await second.page.locator('#display-name').fill('민지');
     await second.page.locator('.dialog-actions .primary-button').click();
-    await expect(second.page.locator('.mine .panel-label')).toHaveText('#2 민지');
-    await expect(page.locator('.peer .panel-label').first()).toHaveText('#2 민지');
+    await expect(second.page.locator('.mine .panel-label')).toHaveText('민지');
+    await expect(page.locator('.peer .panel-label').first()).toHaveText('민지');
     await expect(second.page.locator('.mine .status-name')).toHaveText('민지');
     await expect(page.locator('.peer .status-name').first()).toHaveText('민지');
     await second.page.locator('.mine .name-trigger').click();
@@ -44,7 +44,7 @@ test('choices, optional names and disconnections stay in sync across four device
     await expect(page.locator('.toast-stack')).toContainText('YES');
 
     await second.page.reload();
-    await expect(second.page.locator('.mine .panel-label')).toHaveText('#2 민지');
+    await expect(second.page.locator('.mine .panel-label')).toHaveText('민지');
     await expect(second.page.getByTestId('my-status')).toHaveAttribute('data-choice', 'NO');
     await page.screenshot({ path: 'test-results/room-desktop.png', fullPage: true });
     await third.page.screenshot({ path: 'test-results/room-ipad-portrait.png', fullPage: true });
@@ -54,7 +54,7 @@ test('choices, optional names and disconnections stay in sync across four device
     const fourth = await participant(browser, url); contexts.push(fourth.context);
     await expect(page.getByTestId('peer-status')).toHaveCount(3);
     await expect(page.locator('.peers')).toHaveClass(/many-peers/);
-    await expect(peer(4).locator('.panel-label')).toHaveText('#4 상대방');
+    await expect(peer(4).locator('.panel-label')).toHaveText('상대방');
     await expect(page.locator('.connection-indicator')).toContainText('4/15');
     await second.context.setOffline(true);
     await expect(peer(2).getByTestId('peer-status')).toHaveText('연결 끊김');
@@ -64,12 +64,12 @@ test('choices, optional names and disconnections stay in sync across four device
     await second.page.locator('.edit-name').click();
     await second.page.locator('#display-name').fill('');
     await second.page.locator('.dialog-actions .primary-button').click();
-    await expect(second.page.locator('.mine .panel-label')).toHaveText('#2 나');
-    await expect(peer(2).locator('.panel-label')).toHaveText('#2 상대방');
+    await expect(second.page.locator('.mine .panel-label')).toHaveText('나');
+    await expect(peer(2).locator('.panel-label')).toHaveText('상대방');
     await second.page.locator('.toolbar .icon-button').last().click();
     await second.page.locator('.dialog-actions .primary-button').click();
     await expect(page.locator('.connection-indicator')).toContainText('3/15');
-    await expect(page.locator('.peer .panel-label')).toHaveText(['#2 상대방', '#3 상대방']);
+    await expect(page.locator('.peer .panel-label')).toHaveText(['상대방', '상대방']);
     expect(errors).toEqual([]);
   } finally { await Promise.all(contexts.map(c => c.close())); }
 });
@@ -80,22 +80,22 @@ test('recent changes rise while a ten-second disconnection falls once', async ({
   const first = await participant(browser, page.url());
   const second = await participant(browser, page.url());
   const third = await participant(browser, page.url());
-  const labels = () => page.locator('.peer .panel-label').allTextContents();
+  const slots = () => page.locator('.peer').evaluateAll(items => items.map(item => Number(item.getAttribute('data-slot'))));
   try {
-    await expect.poll(labels).toEqual(['#2 상대방', '#3 상대방', '#4 상대방']);
+    await expect.poll(slots).toEqual([2, 3, 4]);
     await second.page.getByRole('button', { name: 'YES', exact: true }).click();
-    await expect.poll(labels).toEqual(['#3 상대방', '#2 상대방', '#4 상대방']);
+    await expect.poll(slots).toEqual([3, 2, 4]);
     await first.page.getByRole('button', { name: 'NO', exact: true }).click();
-    await expect.poll(labels).toEqual(['#2 상대방', '#3 상대방', '#4 상대방']);
+    await expect.poll(slots).toEqual([2, 3, 4]);
 
     await second.context.setOffline(true);
     await expect(page.locator('.peer').nth(1).getByTestId('peer-status')).toHaveText('연결 끊김');
-    await expect.poll(labels, { timeout: 15_000 }).toEqual(['#2 상대방', '#4 상대방', '#3 상대방']);
+    await expect.poll(slots, { timeout: 15_000 }).toEqual([2, 4, 3]);
     await second.context.setOffline(false);
     await expect(page.locator('.peer').nth(2).getByTestId('peer-status')).toHaveAttribute('data-choice', 'YES');
-    await expect.poll(labels).toEqual(['#2 상대방', '#4 상대방', '#3 상대방']);
+    await expect.poll(slots).toEqual([2, 4, 3]);
     await second.page.getByRole('button', { name: 'NO', exact: true }).click();
-    await expect.poll(labels).toEqual(['#3 상대방', '#2 상대방', '#4 상대방']);
+    await expect.poll(slots).toEqual([3, 2, 4]);
   } finally { await Promise.all([first.context.close(), second.context.close(), third.context.close()]); }
 });
 
@@ -203,7 +203,7 @@ test('room chat syncs, shows unread count and survives reconnecting', async ({ b
     await expect(page.locator('.unread-badge')).toHaveText('1');
     await page.getByRole('button', { name: /채팅 열기/ }).click();
     await expect(page.locator('.chat-message p')).toHaveText('안녕하세요');
-    await expect(page.locator('.chat-message strong')).toHaveText('#2 상대방');
+    await expect(page.locator('.chat-message strong')).toHaveText('상대방');
 
     await page.reload();
     await expect(page.getByTestId('my-status')).toBeVisible();

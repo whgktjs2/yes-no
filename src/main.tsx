@@ -38,7 +38,7 @@ function ChatPanel({ messages, selfId, connected, send, onClose }: {
   return <aside className="chat-panel" role="dialog" aria-modal="false" aria-labelledby="chat-title">
     <header><div><h2 id="chat-title">방 채팅</h2><span>최근 메시지 50개</span></div><button className="icon-button" onClick={onClose} aria-label="채팅 닫기"><Icon name="close" /></button></header>
     <div className="chat-list" ref={listRef} aria-live="polite">
-      {messages.length ? messages.map(message => { const mine = message.memberId === selfId; const senderLabel = mine && message.senderLabel.endsWith(' 상대방') ? `${message.senderLabel.slice(0, -3)}나` : message.senderLabel; return <article key={message.id} className={`chat-message ${mine ? 'mine' : ''}`}>
+      {messages.length ? messages.map(message => { const mine = message.memberId === selfId; const senderLabel = mine && message.senderLabel === '상대방' ? '나' : message.senderLabel; return <article key={message.id} className={`chat-message ${mine ? 'mine' : ''}`}>
         <div><strong>{senderLabel}</strong><time dateTime={new Date(message.createdAt).toISOString()}>{new Date(message.createdAt).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' })}</time></div>
         <p>{message.text}</p>
       </article> }) : <p className="chat-empty">아직 메시지가 없습니다.<br />먼저 짧은 인사를 보내 보세요.</p>}
@@ -63,7 +63,7 @@ function StatusPanel({ member, label, connected, speaking = false, mine = false,
   const isSpeaking = Boolean(speaking && available && member?.voiceJoined && !member.voiceMuted);
   const text = !connected ? (mine ? '연결 끊김' : '상태 확인 중') : !member ? '상대방 기다리는 중' : !available ? '연결 끊김' : value || '선택 전';
   const displayName = member?.name || (mine ? '나' : '상대방');
-  return <section className={`status-panel ${value?.toLowerCase() || 'neutral'} ${mine ? 'mine' : 'peer'}`} aria-label={`${label} 상태`}>
+  return <section className={`status-panel ${value?.toLowerCase() || 'neutral'} ${mine ? 'mine' : 'peer'}`} data-slot={member?.slot} aria-label={`${label} 상태`}>
     <div className="panel-top"><span className="panel-identity">{mine ? <button className="panel-label name-trigger" type="button" onClick={onRename} disabled={!connected} aria-label={`${label} 이름 변경`} title="내 이름 변경">{label}</button> : <span className="panel-label">{label}</span>}{isSpeaking && <span className="speaking-indicator" role="status" aria-label={`${label} 말하는 중`} title="말하는 중"><Icon name="mic" /></span>}</span><span className="panel-actions">{available && member?.voiceJoined && <span className="voice-badge">{member.voiceMuted ? '음성 참여' : '마이크 켜짐'}</span>}{mine && <button className="edit-name" type="button" onClick={onRename} disabled={!connected} aria-label="내 이름 변경" title="내 이름 변경"><Icon name="edit" /></button>}<span className={`status-dot ${available && member ? 'on' : ''}`} aria-label={available && member ? '연결됨' : '연결 안 됨'} /></span></div>
     {value ? <div className="status-center"><strong className={`status-name ${[...displayName].length > 5 ? 'long-name' : ''}`} data-testid={mine ? 'my-status' : 'peer-status'} data-choice={value}>{displayName}</strong></div> : <div className="status-value status-text" data-testid={mine ? 'my-status' : 'peer-status'}>{text}</div>}
     {children}
