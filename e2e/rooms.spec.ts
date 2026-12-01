@@ -210,6 +210,8 @@ test('room chat syncs, shows unread count and survives reconnecting', async ({ b
     await expect(other.page.getByRole('button', { name: '삭제', exact: true })).toBeVisible();
     await ownBubble.click();
     await expect(other.page.getByRole('button', { name: '삭제', exact: true })).toHaveCount(0);
+    await page.locator('.chat-backdrop').click({ position: { x: 10, y: 10 } });
+    await expect(page.locator('.chat-panel')).toHaveCount(0);
 
     await page.reload();
     await expect(page.getByTestId('my-status')).toBeVisible();

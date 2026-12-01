@@ -36,7 +36,7 @@ function ChatPanel({ messages, selfId, connected, enabled, send, onClose }: {
     if (!value || [...value].length > 200 || !connected || !enabled) return;
     if (send({ type: 'chat', text: value })) setText('');
   };
-  return <aside className="chat-panel" role="dialog" aria-modal="false" aria-labelledby="chat-title">
+  return <><button type="button" className="chat-backdrop" onClick={onClose} aria-label="채팅창 바깥을 눌러 닫기" /><aside className="chat-panel" role="dialog" aria-modal="false" aria-labelledby="chat-title">
     <header><div><h2 id="chat-title">방 채팅</h2><span>최근 메시지 50개</span></div><button className="icon-button" onClick={onClose} aria-label="채팅 닫기"><Icon name="close" /></button></header>
     <div className="chat-list" ref={listRef} aria-live="polite">
       {messages.length ? messages.map(message => { const mine = message.memberId === selfId; const legacySafeLabel = message.senderLabel.replace(/^#\d+\s+/, ''); const senderLabel = mine && legacySafeLabel === '상대방' ? '나' : legacySafeLabel; const time = new Date(message.createdAt).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' }); return <article key={message.id} className={`chat-message ${mine ? 'mine' : ''}`}>
@@ -50,7 +50,7 @@ function ChatPanel({ messages, selfId, connected, enabled, send, onClose }: {
     </div>
     {!enabled && <p className="chat-locked" role="status">관리자가 전체 채팅을 잠갔습니다.</p>}
     <form className="chat-form" onSubmit={submit}><textarea value={text} onChange={event => setText(event.target.value)} onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }} maxLength={200} rows={2} placeholder={!enabled ? '현재 채팅이 잠겨 있습니다' : connected ? '메시지를 입력하세요' : '연결을 확인하고 있어요'} disabled={!connected || !enabled} aria-label="채팅 메시지" /><button type="submit" disabled={!connected || !enabled || !text.trim()} aria-label="메시지 보내기"><Icon name="send" /></button><small>{[...text].length}/200</small></form>
-  </aside>;
+  </aside></>;
 }
 
 function readRoom() {

@@ -1,4 +1,5 @@
 @import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&family=Noto+Sans+KR:wght@400;500;600;700;900&display=swap');
+.chat-backdrop{position:fixed;z-index:23;inset:0;padding:0;border:0;background:transparent;cursor:default}
 .chat-message-menu{position:absolute;z-index:2;right:0;top:calc(100% + 5px);padding:3px;background:#fff;border:1px solid var(--line);border-radius:6px;box-shadow:0 7px 20px #1f281724}.chat-message-menu button{min-width:62px;padding:8px 13px;border:0;border-radius:4px;background:#fff;color:#242820;font:inherit;font-size:11px;text-align:left;cursor:pointer}.chat-message-menu button:hover:not(:disabled){background:#f3f1ec;color:#a23d35}.chat-message-menu button:disabled{opacity:.45}.chat-locked{margin:0;padding:10px 16px;background:#f5e6df;border-top:1px solid #e8c9bf;color:#9a3f31;font-size:11px;text-align:center}
 .admin-divider{margin:24px 0;border:0;border-top:1px solid #d9ddd3}
 
