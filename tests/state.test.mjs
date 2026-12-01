@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { OFFLINE_EVICTION_MS, emptyRoom, joinRoom, nextOfflineEviction, reconcilePresence, setChoice, setName, validPushSubscription } from '../worker/state.ts';
+import { EMPTY_ROOM_EXPIRY_MS, OFFLINE_EVICTION_MS, emptyRoom, joinRoom, nextOfflineEviction, reconcilePresence, setChoice, setName, updateEmptySince, validPushSubscription } from '../worker/state.ts';
 import { MAX_PARTICIPANTS, ROOM_PATTERN, currentMemberLabel, formatRoom, memberLabel, normalizeRoom } from '../shared/protocol.ts';
 
 test('Only four digit room codes are accepted and displayed', () => {
@@ -40,6 +40,17 @@ test('A room has the configured participant slots; the same credential rejoins e
   assert.throws(() => joinRoom(room, 'extra'), /ROOM_FULL/);
   assert.equal(joinRoom(room, 'first').id, first.id);
   assert.equal(room.members.length, MAX_PARTICIPANTS);
+});
+
+test('A room remains available for twenty minutes after its last active member leaves', () => {
+  const room = emptyRoom();
+  assert.equal(updateEmptySince(room, true, 100), true);
+  assert.equal(room.emptySince, undefined);
+  assert.equal(updateEmptySince(room, false, 200), true);
+  assert.equal(room.emptySince, 200);
+  assert.equal(200 + EMPTY_ROOM_EXPIRY_MS - 1 < room.emptySince + EMPTY_ROOM_EXPIRY_MS, true);
+  assert.equal(updateEmptySince(room, true, 300), true);
+  assert.equal(room.emptySince, undefined);
 });
 
 test('A disconnected member keeps their place until ten minutes and then frees it', () => {

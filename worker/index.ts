@@ -1,7 +1,8 @@
 import { DurableObject } from 'cloudflare:workers';
 import { buildPushPayload } from '@block65/webcrypto-web-push';
 import { currentMemberLabel, MAX_PARTICIPANTS, ROOM_PATTERN, type ServerMessage } from '../shared/protocol';
-import { emptyRoom, joinRoom, nextOfflineEviction, reconcilePresence, setChoice, setName, validPushSubscription, type RoomState, type Member } from './state';
+import { EMPTY_ROOM_EXPIRY_MS, emptyRoom, joinRoom, nextOfflineEviction, reconcilePresence, setChoice, setName, updateEmptySince, validPushSubscription, type RoomState, type Member } from './state';
+import { emptyVoiceUsage, recordVoiceUsage, usedVoiceMinutes, type VoiceUsageState } from './voice-usage';
 
 interface Env {
   ROOMS: DurableObjectNamespace<Room>;
@@ -15,11 +16,12 @@ interface Env {
   RTK_API_TOKEN?: string;
   RTK_VOICE_PRESET?: string;
   VOICE_ADMIN_PASSWORD?: string;
+  VOICE_MONTHLY_LIMIT_MINUTES?: string;
 }
 interface Attachment { memberId?: string; lastSeen: number; visible: boolean; lastChange?: number }
 const HEARTBEAT_TIMEOUT = 25_000;
 const CHECK_INTERVAL = 5_000;
-const IDLE_EXPIRY = 24 * 60 * 60 * 1000;
+const DEFAULT_VOICE_MONTHLY_LIMIT_MINUTES = 5_000;
 const json = (data: unknown, status = 200) => Response.json(data, { status });
 const origins = (env: Env) => env.ALLOWED_ORIGINS.split(',').map(s => s.trim()).filter(Boolean);
 const pushEnabled = (env: Env) => !!(env.VAPID_PUBLIC_KEY && env.VAPID_PRIVATE_KEY && env.VAPID_SUBJECT);
@@ -87,6 +89,22 @@ export class VoiceGate extends DurableObject<Env> {
   private disconnecting?: Promise<number>;
   private async enabled() { return await this.ctx.storage.get<boolean>('enabled') ?? false; }
   private async rooms() { return await this.ctx.storage.get<string[]>('rooms') ?? []; }
+  private limitMinutes() {
+    const configured = Number(this.env.VOICE_MONTHLY_LIMIT_MINUTES);
+    return Number.isFinite(configured) && configured > 0 ? configured : DEFAULT_VOICE_MONTHLY_LIMIT_MINUTES;
+  }
+  private async usage(now = Date.now()) {
+    const stored = await this.ctx.storage.get<VoiceUsageState>('voiceUsage');
+    const current = !stored || stored.month !== emptyVoiceUsage(now).month ? emptyVoiceUsage(now) : stored;
+    if (current !== stored) await this.ctx.storage.put('voiceUsage', current);
+    return current;
+  }
+  private async stateResponse() {
+    const usage = await this.usage();
+    const usedMinutes = usedVoiceMinutes(usage);
+    const limitMinutes = this.limitMinutes();
+    return { enabled: await this.enabled() && usedMinutes < limitMinutes, usedMinutes, limitMinutes, limitReached: usedMinutes >= limitMinutes };
+  }
 
   private async disconnectRooms(): Promise<number> {
     this.disconnecting ||= this.closeRegisteredRooms().finally(() => { this.disconnecting = undefined; });
@@ -117,20 +135,32 @@ export class VoiceGate extends DurableObject<Env> {
 
   async fetch(request: Request): Promise<Response> {
     const path = new URL(request.url).pathname;
-    if (path === '/state' && request.method === 'GET') return json({ enabled: await this.enabled() });
+    if (path === '/state' && request.method === 'GET') return json(await this.stateResponse());
     if (path === '/register' && request.method === 'POST') {
-      const { code } = await request.json() as { code?: string };
+      const { code, participants } = await request.json() as { code?: string; participants?: number };
       if (!code || !ROOM_PATTERN.test(code)) return json({ error: 'INVALID_ROOM' }, 400);
+      if (!Number.isInteger(participants) || participants! < 0 || participants! > MAX_PARTICIPANTS) return json({ error: 'INVALID_PARTICIPANTS' }, 400);
       await this.ctx.storage.transaction(async tx => {
         const rooms = await tx.get<string[]>('rooms') ?? [];
         if (!rooms.includes(code)) await tx.put('rooms', [...rooms, code]);
+        const current = tx.get<VoiceUsageState>('voiceUsage');
+        const usage = recordVoiceUsage(await current, code, participants!, Date.now());
+        await tx.put('voiceUsage', usage);
       });
-      return json({ enabled: await this.enabled() });
+      const state = await this.stateResponse();
+      if (state.limitReached && await this.enabled()) {
+        await this.ctx.storage.put('enabled', false);
+        await this.ctx.storage.setAlarm(Date.now() + 1);
+        state.enabled = false;
+      }
+      return json(state);
     }
     if (path === '/state' && request.method === 'PUT') {
       const { enabled } = await request.json() as { enabled?: boolean };
       if (typeof enabled !== 'boolean') return json({ error: 'INVALID_STATE' }, 400);
       if (enabled) {
+        const state = await this.stateResponse();
+        if (state.limitReached) return json({ ...state, error: '월간 음성 사용 한도에 도달했습니다.' }, 409);
         if (!await this.enabled() && (await this.rooms()).length && await this.disconnectRooms())
           return json({ error: '진행 중인 음성을 모두 종료하지 못했습니다. 잠시 후 다시 시도해 주세요.', enabled: false }, 502);
         await this.ctx.storage.put('enabled', true);
@@ -185,7 +215,8 @@ export class Room extends DurableObject<Env> {
     return true;
   }
   private async schedule() {
-    let next = this.ctx.getWebSockets().length ? Date.now() + CHECK_INTERVAL : (this.room?.lastActivity || Date.now()) + IDLE_EXPIRY;
+    const hasActiveMembers = this.activeSockets().some(ws => !!this.attachment(ws).memberId);
+    let next = hasActiveMembers ? Date.now() + CHECK_INTERVAL : (this.room?.emptySince || Date.now()) + EMPTY_ROOM_EXPIRY_MS;
     const eviction = this.room && nextOfflineEviction(this.room);
     if (eviction !== null && eviction !== undefined) next = Math.min(next, eviction);
     await this.ctx.storage.setAlarm(Math.max(Date.now() + 1, next));
@@ -247,7 +278,7 @@ export class Room extends DurableObject<Env> {
 
   private async voiceAllowed(register = false) {
     const response = await voiceGate(this.env).fetch(`https://voice.internal${register ? '/register' : '/state'}`, register
-      ? { method: 'POST', body: JSON.stringify({ code: this.ctx.id.name }) } : undefined);
+      ? { method: 'POST', body: JSON.stringify({ code: this.ctx.id.name, participants: this.room?.members.filter(member => member.voiceJoined).length || 0 }) } : undefined);
     if (!response.ok) throw new Error('VOICE_POLICY_UNAVAILABLE');
     const data = await response.json() as { enabled: boolean };
     return data.enabled;
@@ -270,6 +301,7 @@ export class Room extends DurableObject<Env> {
     for (const member of this.room.members) { member.voiceJoined = false; member.voiceMuted = true; }
     this.room.revision++;
     await this.save();
+    this.ctx.waitUntil(this.voiceAllowed(true).catch(() => false));
     this.broadcast();
     const meetingId = this.room.voiceMeetingId;
     if (!meetingId) return json({ ok: true });
@@ -366,6 +398,7 @@ export class Room extends DurableObject<Env> {
         }
       }
       ws.serializeAttachment({ memberId: member.id, lastSeen: Date.now(), visible: data.visible !== false } satisfies Attachment);
+      delete this.room.emptySince;
       member.voiceJoined = false;
       member.voiceMuted = true;
       this.room.lastActivity = Date.now();
@@ -391,6 +424,7 @@ export class Room extends DurableObject<Env> {
       member.voiceMuted = data.muted;
       await this.save();
       this.broadcast();
+      this.ctx.waitUntil(this.syncVoicePolicy(ws).catch(() => {}));
     } else if (data.type === 'rename') {
       try {
         if (setName(this.room, member.id, data.name)) { await this.save(); this.broadcast(); }
@@ -432,6 +466,7 @@ export class Room extends DurableObject<Env> {
       this.room.lastActivity = Date.now();
       this.room.revision++;
       ws.serializeAttachment({ lastSeen: 0, visible: false });
+      updateEmptySince(this.room, this.activeSockets().some(socket => !!this.attachment(socket).memberId), Date.now());
       await this.save();
       ws.close(1000, 'LEFT');
       this.broadcast();
@@ -470,6 +505,7 @@ export class Room extends DurableObject<Env> {
     if (this.room) {
       this.room.lastActivity = Date.now();
       if (!await this.refreshPresence()) await this.save();
+      if (updateEmptySince(this.room, this.activeSockets().some(socket => !!this.attachment(socket).memberId), Date.now())) await this.save();
     }
     this.broadcast();
     await this.schedule();
@@ -490,7 +526,10 @@ export class Room extends DurableObject<Env> {
     const changed = await this.refreshPresence();
     if (expiredSocket && this.room && !changed) await this.save();
     if (expiredSocket || changed) this.broadcast();
-    if (!this.activeSockets().length && this.room && Date.now() - this.room.lastActivity >= IDLE_EXPIRY) {
+    const hasActiveMembers = this.activeSockets().some(ws => !!this.attachment(ws).memberId);
+    if (this.room && updateEmptySince(this.room, hasActiveMembers, Date.now())) await this.save();
+    if (!hasActiveMembers && this.room?.emptySince !== undefined && Date.now() - this.room.emptySince >= EMPTY_ROOM_EXPIRY_MS) {
+      if (this.room.voiceMeetingId) await this.forceVoiceOff();
       this.room = undefined;
       await this.ctx.storage.deleteAll();
       return;

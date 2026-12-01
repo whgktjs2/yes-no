@@ -25,6 +25,7 @@ export function VoiceControls({ room, connected, enabled, selfId, send, onSpeaki
   const [error, setError] = useState('');
   const meetingRef = useRef<Meeting | null>(null);
   const audioContextRef = useRef<AudioContext | null>(null);
+  const remoteAudioContextRef = useRef<AudioContext | null>(null);
   const generation = useRef(0);
   const remoteSpeakers = useRef(new Set<string>());
   const localSpeaking = useRef(false);
@@ -56,17 +57,53 @@ export function VoiceControls({ room, connected, enabled, selfId, send, onSpeaki
 
   useEffect(() => {
     if (!meeting) return;
-    const syncRemoteSpeakers = () => {
-      remoteSpeakers.current = new Set(meeting.participants.active.toArray()
-        .filter(participant => participant.audioEnabled)
-        .map(participant => participant.customParticipantId)
-        .filter((id): id is string => !!id));
-      updateSpeaking();
+    const context = new AudioContext();
+    remoteAudioContextRef.current = context;
+    let sources: MediaStreamAudioSourceNode[] = [];
+    let analysers: Array<{ id: string; analyser: AnalyserNode; samples: Float32Array<ArrayBuffer> }> = [];
+    let signature = '';
+    let frame = 0;
+    let stopped = false;
+    const lastSound = new Map<string, number>();
+
+    const syncTracks = () => {
+      const participants = meeting.participants.active.toArray()
+        .filter(participant => participant.audioEnabled && participant.audioTrack && participant.customParticipantId !== selfId);
+      const nextSignature = participants.map(participant => `${participant.id}:${participant.audioTrack?.id}`).sort().join('|');
+      if (signature === nextSignature) return;
+      signature = nextSignature;
+      sources.forEach(source => source.disconnect());
+      sources = [];
+      analysers = participants.map(participant => {
+        const source = context.createMediaStreamSource(new MediaStream([participant.audioTrack!]));
+        const analyser = context.createAnalyser();
+        analyser.fftSize = 512;
+        source.connect(analyser);
+        sources.push(source);
+        return { id: participant.customParticipantId!, analyser, samples: new Float32Array(analyser.fftSize) };
+      });
     };
-    meeting.participants.active.on('participantsUpdate', syncRemoteSpeakers);
-    syncRemoteSpeakers();
+    const measure = () => {
+      syncTracks();
+      const now = performance.now();
+      for (const item of analysers) {
+        item.analyser.getFloatTimeDomainData(item.samples);
+        let power = 0;
+        for (const sample of item.samples) power += sample * sample;
+        if (Math.sqrt(power / item.samples.length) > 0.025) lastSound.set(item.id, now);
+      }
+      const speaking = new Set([...lastSound].filter(([, at]) => now - at < 450).map(([id]) => id));
+      const changed = speaking.size !== remoteSpeakers.current.size || [...speaking].some(id => !remoteSpeakers.current.has(id));
+      if (changed) { remoteSpeakers.current = speaking; updateSpeaking(); }
+      frame = requestAnimationFrame(measure);
+    };
+    void context.resume().then(() => { if (!stopped) frame = requestAnimationFrame(measure); }).catch(() => {});
     return () => {
-      meeting.participants.active.off('participantsUpdate', syncRemoteSpeakers);
+      stopped = true;
+      cancelAnimationFrame(frame);
+      sources.forEach(source => source.disconnect());
+      void context.close();
+      if (remoteAudioContextRef.current === context) remoteAudioContextRef.current = null;
       remoteSpeakers.current.clear();
       updateSpeaking();
     };

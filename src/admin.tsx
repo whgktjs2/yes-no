@@ -5,6 +5,8 @@ export function Admin() {
   const [password, setPassword] = useState('');
   const [authenticated, setAuthenticated] = useState(false);
   const [enabled, setEnabled] = useState(false);
+  const [usedMinutes, setUsedMinutes] = useState(0);
+  const [limitMinutes, setLimitMinutes] = useState(5000);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
@@ -16,8 +18,10 @@ export function Admin() {
       ...(method === 'PUT' ? { body: JSON.stringify({ enabled: next }) } : {}),
       cache: 'no-store',
     });
-    const data = await response.json() as { enabled?: boolean; error?: string };
+    const data = await response.json() as { enabled?: boolean; usedMinutes?: number; limitMinutes?: number; error?: string };
     if (typeof data.enabled === 'boolean') setEnabled(data.enabled);
+    if (typeof data.usedMinutes === 'number') setUsedMinutes(data.usedMinutes);
+    if (typeof data.limitMinutes === 'number') setLimitMinutes(data.limitMinutes);
     if (!response.ok) throw new Error(data.error || '설정을 확인하지 못했습니다.');
     return data;
   };
@@ -47,6 +51,7 @@ export function Admin() {
         <button type="submit" disabled={busy}>{busy ? '확인 중…' : '관리 화면 열기'}</button>
       </form> : <>
         <p className="admin-state">현재 모든 방의 음성 대화: <strong>{enabled ? '켜짐' : '꺼짐'}</strong></p>
+        <p className="admin-usage">이번 달 음성 사용량: <strong>{Math.floor(usedMinutes).toLocaleString()} / {limitMinutes.toLocaleString()} 참가자·분</strong></p>
         <p>끄면 새 음성 참여가 차단되고, 진행 중인 음성 회의도 종료됩니다. YES/NO 상태 기능은 계속 사용할 수 있습니다.</p>
         <button type="button" onClick={toggle} disabled={busy}>{busy ? '변경 중…' : enabled ? '모든 방의 음성 끄기' : '모든 방의 음성 켜기'}</button>
         <button type="button" className="admin-logout" onClick={() => { setPassword(''); setAuthenticated(false); setError(''); }}>관리 화면 닫기</button>

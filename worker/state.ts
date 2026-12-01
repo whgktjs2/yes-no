@@ -7,9 +7,16 @@ export interface Member {
   voice?: { id: string; token: string; expiresAt: number };
   voiceJoined?: boolean; voiceMuted?: boolean;
 }
-export interface RoomState { members: Member[]; nextSlot: number; revision: number; lastActivity: number; voiceMeetingId?: string }
-export const emptyRoom = (): RoomState => ({ members: [], nextSlot: 1, revision: 0, lastActivity: Date.now() });
+export interface RoomState { members: Member[]; nextSlot: number; revision: number; lastActivity: number; emptySince?: number; voiceMeetingId?: string }
+export const emptyRoom = (): RoomState => { const now = Date.now(); return { members: [], nextSlot: 1, revision: 0, lastActivity: now, emptySince: now }; };
 export const OFFLINE_EVICTION_MS = 10 * 60 * 1000;
+export const EMPTY_ROOM_EXPIRY_MS = 20 * 60 * 1000;
+
+export function updateEmptySince(state: RoomState, hasActiveMembers: boolean, now: number): boolean {
+  if (hasActiveMembers && state.emptySince !== undefined) { delete state.emptySince; return true; }
+  if (!hasActiveMembers && state.emptySince === undefined) { state.emptySince = now; return true; }
+  return false;
+}
 
 export function reconcilePresence(state: RoomState, onlineIds: Set<string>, now: number): boolean {
   let changed = false;
