@@ -7,7 +7,7 @@ import { Admin } from './admin';
 import { currentMemberLabel, formatRoom, MAX_PARTICIPANTS, normalizeRoom, ROOM_PATTERN, type ChatMessage, type MemberView } from '../shared/protocol';
 import './styles.css';
 
-function Icon({ name }: { name: 'copy' | 'bell' | 'exit' | 'arrow' | 'close' | 'edit' | 'mic' | 'chat' | 'send' | 'trash' }) {
+function Icon({ name }: { name: 'copy' | 'bell' | 'exit' | 'arrow' | 'close' | 'edit' | 'mic' | 'chat' | 'send' }) {
   const paths = {
     copy: <><rect x="8" y="8" width="12" height="12" rx="3" /><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3" /></>,
     bell: <><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4" /></>,
@@ -18,7 +18,6 @@ function Icon({ name }: { name: 'copy' | 'bell' | 'exit' | 'arrow' | 'close' | '
     mic: <><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5 11a7 7 0 0 0 14 0M12 18v3M9 21h6" /></>,
     chat: <path d="M21 15a4 4 0 0 1-4 4H8l-5 3V7a4 4 0 0 1 4-4h10a4 4 0 0 1 4 4v8Z" />,
     send: <><path d="m22 2-7 20-4-9-9-4 20-7Z" /><path d="M22 2 11 13" /></>,
-    trash: <><path d="M3 6h18M8 6V4h8v2M6 6l1 15h10l1-15M10 10v7M14 10v7" /></>,
   };
   return <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{paths[name]}</svg>;
 }
@@ -28,6 +27,7 @@ function ChatPanel({ messages, selfId, connected, enabled, send, onClose }: {
   send: (message: unknown) => boolean; onClose: () => void;
 }) {
   const [text, setText] = useState('');
+  const [messageMenu, setMessageMenu] = useState<string | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
   useEffect(() => { listRef.current?.scrollTo({ top: listRef.current.scrollHeight }); }, [messages.length]);
   const submit = (event: React.FormEvent) => {
@@ -39,9 +39,13 @@ function ChatPanel({ messages, selfId, connected, enabled, send, onClose }: {
   return <aside className="chat-panel" role="dialog" aria-modal="false" aria-labelledby="chat-title">
     <header><div><h2 id="chat-title">방 채팅</h2><span>최근 메시지 50개</span></div><button className="icon-button" onClick={onClose} aria-label="채팅 닫기"><Icon name="close" /></button></header>
     <div className="chat-list" ref={listRef} aria-live="polite">
-      {messages.length ? messages.map(message => { const mine = message.memberId === selfId; const legacySafeLabel = message.senderLabel.replace(/^#\d+\s+/, ''); const senderLabel = mine && legacySafeLabel === '상대방' ? '나' : legacySafeLabel; return <article key={message.id} className={`chat-message ${mine ? 'mine' : ''}`}>
-        <div><strong>{senderLabel}</strong><time dateTime={new Date(message.createdAt).toISOString()}>{new Date(message.createdAt).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' })}</time>{mine && <button className="chat-delete" type="button" onClick={() => send({ type: 'deleteChat', messageId: message.id })} disabled={!connected} aria-label="내 메시지 삭제" title="삭제"><Icon name="trash" /></button>}</div>
-        <p>{message.text}</p>
+      {messages.length ? messages.map(message => { const mine = message.memberId === selfId; const legacySafeLabel = message.senderLabel.replace(/^#\d+\s+/, ''); const senderLabel = mine && legacySafeLabel === '상대방' ? '나' : legacySafeLabel; const time = new Date(message.createdAt).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' }); return <article key={message.id} className={`chat-message ${mine ? 'mine' : ''}`}>
+        {!mine && <strong className="chat-sender">{senderLabel}</strong>}
+        <div className="chat-message-row">
+          {mine ? <button type="button" className="chat-bubble" onClick={() => setMessageMenu(current => current === message.id ? null : message.id)} aria-expanded={messageMenu === message.id} aria-label={`내 메시지: ${message.text}. 삭제 메뉴 열기`}>{message.text}</button> : <p className="chat-bubble">{message.text}</p>}
+          <time dateTime={new Date(message.createdAt).toISOString()}>{time}</time>
+          {mine && messageMenu === message.id && <div className="chat-message-menu"><button type="button" onClick={() => { if (send({ type: 'deleteChat', messageId: message.id })) setMessageMenu(null); }} disabled={!connected}>삭제</button></div>}
+        </div>
       </article> }) : <p className="chat-empty">아직 메시지가 없습니다.<br />먼저 짧은 인사를 보내 보세요.</p>}
     </div>
     {!enabled && <p className="chat-locked" role="status">관리자가 전체 채팅을 잠갔습니다.</p>}
