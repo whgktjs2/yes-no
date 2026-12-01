@@ -22,6 +22,7 @@ export function useRoom(room: string | null, notify: (text: string) => void) {
   const [pending, setPending] = useState<Choice | null>(null);
   const [pushOn, setPushOn] = useState(false);
   const [voiceEnabled, setVoiceEnabled] = useState(false);
+  const [chatEnabled, setChatEnabled] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const wsRef = useRef<WebSocket | null>(null);
   const latest = useRef<Snapshot | null>(null);
@@ -35,7 +36,7 @@ export function useRoom(room: string | null, notify: (text: string) => void) {
     let retryTimer: ReturnType<typeof setTimeout> | undefined;
     const seen = new Set<string>();
     latest.current = null;
-    setSnapshot(null); setError(''); setPending(null); setPushOn(false); setVoiceEnabled(false);
+    setSnapshot(null); setError(''); setPending(null); setPushOn(false); setVoiceEnabled(false); setChatEnabled(false);
     const connect = () => {
       if (stopped || fatal) return;
       if (!navigator.onLine) { setStatus('offline'); return; }
@@ -60,6 +61,7 @@ export function useRoom(room: string | null, notify: (text: string) => void) {
           notifyRef.current(`${peerLabel(latest.current, message.memberId)}의 상태가 ${message.choice}로 변경되었습니다.`);
         } else if (message.type === 'error') {
           setPending(null);
+          if (message.code === 'CHAT_DISABLED') setChatEnabled(false);
           if (['ROOM_FULL', 'ROOM_NOT_FOUND', 'BAD_TOKEN', 'UNAUTHORIZED', 'TOO_MANY_CONNECTIONS'].includes(message.code)) {
             fatal = true; setError(message.message); setStatus('error');
           } else notifyRef.current(message.message);
@@ -98,6 +100,12 @@ export function useRoom(room: string | null, notify: (text: string) => void) {
     };
     void refreshVoice();
     const voiceInterval = setInterval(refreshVoice, 15_000);
+    const refreshChat = () => fetch(`${API_URL}/api/chat-policy`, { cache: 'no-store' })
+      .then(response => response.ok ? response.json() : null)
+      .then(data => { if (!stopped && data && typeof data.enabled === 'boolean') setChatEnabled(data.enabled); })
+      .catch(() => {});
+    void refreshChat();
+    const chatInterval = setInterval(refreshChat, 10_000);
     const onOffline = () => { setStatus('offline'); setPending(null); wsRef.current?.close(); };
     const onOnline = () => { if (fatal) return; clearTimeout(retryTimer); if (!wsRef.current || wsRef.current.readyState > WebSocket.OPEN) connect(); };
     const onVisible = () => {
@@ -111,7 +119,7 @@ export function useRoom(room: string | null, notify: (text: string) => void) {
     document.addEventListener('visibilitychange', onVisible);
     connect();
     return () => {
-      stopped = true; clearTimeout(retryTimer); clearInterval(interval); clearInterval(voiceInterval);
+      stopped = true; clearTimeout(retryTimer); clearInterval(interval); clearInterval(voiceInterval); clearInterval(chatInterval);
       window.removeEventListener('offline', onOffline); window.removeEventListener('online', onOnline);
       document.removeEventListener('visibilitychange', onVisible);
       wsRef.current?.close(); wsRef.current = null;
@@ -126,5 +134,5 @@ export function useRoom(room: string | null, notify: (text: string) => void) {
     if (status !== 'connected' || pending) return;
     if (send({ type: 'choice', choice })) setPending(choice);
   };
-  return { snapshot, status, error, pending, pushOn, voiceEnabled, send, choose, retry: () => setAttempt(n => n + 1) };
+  return { snapshot, status, error, pending, pushOn, voiceEnabled, chatEnabled, send, choose, retry: () => setAttempt(n => n + 1) };
 }

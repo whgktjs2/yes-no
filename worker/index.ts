@@ -1,7 +1,7 @@
 import { DurableObject } from 'cloudflare:workers';
 import { buildPushPayload } from '@block65/webcrypto-web-push';
 import { currentMemberLabel, MAX_PARTICIPANTS, ROOM_PATTERN, type ServerMessage } from '../shared/protocol';
-import { addChatMessage, EMPTY_ROOM_EXPIRY_MS, emptyRoom, joinRoom, nextOfflineEviction, reconcilePresence, setChoice, setName, updateEmptySince, validPushSubscription, type RoomState, type Member } from './state';
+import { addChatMessage, deleteChatMessage, EMPTY_ROOM_EXPIRY_MS, emptyRoom, joinRoom, nextOfflineEviction, reconcilePresence, setChoice, setName, updateEmptySince, validPushSubscription, type RoomState, type Member } from './state';
 import { emptyVoiceUsage, recordVoiceUsage, usedVoiceMinutes, type VoiceUsageState } from './voice-usage';
 
 interface Env {
@@ -50,6 +50,8 @@ export default {
       response = json({ pushPublicKey: pushEnabled(env) ? env.VAPID_PUBLIC_KEY : null });
     } else if (url.pathname === '/api/voice-policy' && request.method === 'GET') {
       response = await voiceGate(env).fetch('https://voice.internal/state');
+    } else if (url.pathname === '/api/chat-policy' && request.method === 'GET') {
+      response = await voiceGate(env).fetch('https://voice.internal/chat-state');
     } else if (url.pathname === '/api/admin/voice' && ['GET', 'PUT'].includes(request.method)) {
       if (!env.VOICE_ADMIN_PASSWORD || env.VOICE_ADMIN_PASSWORD.length < 16) response = json({ error: '관리자 암호를 먼저 설정해 주세요.' }, 503);
       else if (!await adminAuthorized(request, env)) response = json({ error: '관리자 암호가 올바르지 않습니다.' }, 401);
@@ -59,6 +61,16 @@ export default {
         try { body = await request.json(); } catch { body = null; }
         if (!body || typeof body !== 'object' || typeof (body as { enabled?: unknown }).enabled !== 'boolean') response = json({ error: '잘못된 설정입니다.' }, 400);
         else response = await voiceGate(env).fetch('https://voice.internal/state', { method: 'PUT', body: JSON.stringify(body) });
+      }
+    } else if (url.pathname === '/api/admin/chat' && ['GET', 'PUT'].includes(request.method)) {
+      if (!env.VOICE_ADMIN_PASSWORD || env.VOICE_ADMIN_PASSWORD.length < 16) response = json({ error: '관리자 암호를 먼저 설정해 주세요.' }, 503);
+      else if (!await adminAuthorized(request, env)) response = json({ error: '관리자 암호가 올바르지 않습니다.' }, 401);
+      else if (request.method === 'GET') response = await voiceGate(env).fetch('https://voice.internal/chat-state');
+      else {
+        let body: unknown;
+        try { body = await request.json(); } catch { body = null; }
+        if (!body || typeof body !== 'object' || typeof (body as { enabled?: unknown }).enabled !== 'boolean') response = json({ error: '잘못된 설정입니다.' }, 400);
+        else response = await voiceGate(env).fetch('https://voice.internal/chat-state', { method: 'PUT', body: JSON.stringify(body) });
       }
     } else if (url.pathname === '/api/rooms' && request.method === 'POST') {
       response = json({ error: '빈 방 코드를 찾지 못했습니다. 잠시 후 다시 시도해 주세요.' }, 503);
@@ -135,6 +147,13 @@ export class VoiceGate extends DurableObject<Env> {
 
   async fetch(request: Request): Promise<Response> {
     const path = new URL(request.url).pathname;
+    if (path === '/chat-state' && request.method === 'GET') return json({ enabled: await this.ctx.storage.get<boolean>('chatEnabled') ?? true });
+    if (path === '/chat-state' && request.method === 'PUT') {
+      const { enabled } = await request.json() as { enabled?: boolean };
+      if (typeof enabled !== 'boolean') return json({ error: 'INVALID_STATE' }, 400);
+      await this.ctx.storage.put('chatEnabled', enabled);
+      return json({ enabled });
+    }
     if (path === '/state' && request.method === 'GET') return json(await this.stateResponse());
     if (path === '/register' && request.method === 'POST') {
       const { code, participants } = await request.json() as { code?: string; participants?: number };
@@ -282,6 +301,12 @@ export class Room extends DurableObject<Env> {
     if (!response.ok) throw new Error('VOICE_POLICY_UNAVAILABLE');
     const data = await response.json() as { enabled: boolean };
     return data.enabled;
+  }
+
+  private async chatAllowed() {
+    const response = await voiceGate(this.env).fetch('https://voice.internal/chat-state');
+    if (!response.ok) return false;
+    return (await response.json() as { enabled?: boolean }).enabled === true;
   }
 
   private async syncVoicePolicy(ws?: WebSocket) {
@@ -432,6 +457,7 @@ export class Room extends DurableObject<Env> {
         this.fail(ws, 'INVALID_NAME', error instanceof Error && error.message === 'NAME_TAKEN' ? '이미 사용 중인 이름입니다.' : '이름은 16자 이내로 입력해 주세요.');
       }
     } else if (data.type === 'chat') {
+      if (!await this.chatAllowed()) return this.fail(ws, 'CHAT_DISABLED', '관리자가 전체 채팅을 잠갔습니다.');
       if (Date.now() - (attachment.lastChat || 0) < 700) return this.fail(ws, 'RATE_LIMITED', '메시지는 잠시 후 다시 보내 주세요.');
       try {
         addChatMessage(this.room, member.id, data.text);
@@ -441,6 +467,12 @@ export class Room extends DurableObject<Env> {
         this.broadcast();
       } catch {
         this.fail(ws, 'INVALID_CHAT', '메시지는 1자 이상 200자 이내로 입력해 주세요.');
+      }
+    } else if (data.type === 'deleteChat') {
+      try {
+        if (deleteChatMessage(this.room, member.id, data.messageId)) { await this.save(); this.broadcast(); }
+      } catch (error) {
+        this.fail(ws, error instanceof Error && error.message === 'FORBIDDEN' ? 'FORBIDDEN' : 'INVALID_CHAT', '자신이 보낸 메시지만 삭제할 수 있습니다.');
       }
     } else if (data.type === 'choice') {
       if (data.choice !== 'YES' && data.choice !== 'NO') return this.fail(ws, 'INVALID_CHOICE', 'YES 또는 NO를 선택해 주세요.');

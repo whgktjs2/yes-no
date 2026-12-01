@@ -5,21 +5,23 @@ export function Admin() {
   const [password, setPassword] = useState('');
   const [authenticated, setAuthenticated] = useState(false);
   const [enabled, setEnabled] = useState(false);
+  const [chatEnabled, setChatEnabled] = useState(true);
   const [usedMinutes, setUsedMinutes] = useState(0);
   const [limitMinutes, setLimitMinutes] = useState(7500);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
-  const request = async (method: 'GET' | 'PUT', next?: boolean) => {
+  const request = async (kind: 'voice' | 'chat', method: 'GET' | 'PUT', next?: boolean) => {
     if (!API_URL) throw new Error('서버 주소가 설정되지 않았습니다.');
-    const response = await fetch(`${API_URL}/api/admin/voice`, {
+    const response = await fetch(`${API_URL}/api/admin/${kind}`, {
       method,
       headers: { Authorization: `Bearer ${password}`, ...(method === 'PUT' ? { 'Content-Type': 'application/json' } : {}) },
       ...(method === 'PUT' ? { body: JSON.stringify({ enabled: next }) } : {}),
       cache: 'no-store',
     });
     const data = await response.json() as { enabled?: boolean; usedMinutes?: number; limitMinutes?: number; error?: string };
-    if (typeof data.enabled === 'boolean') setEnabled(data.enabled);
+    if (kind === 'chat' && typeof data.enabled === 'boolean') setChatEnabled(data.enabled);
+    if (kind === 'voice' && typeof data.enabled === 'boolean') setEnabled(data.enabled);
     if (typeof data.usedMinutes === 'number') setUsedMinutes(data.usedMinutes);
     if (typeof data.limitMinutes === 'number') setLimitMinutes(data.limitMinutes);
     if (!response.ok) throw new Error(data.error || '설정을 확인하지 못했습니다.');
@@ -28,15 +30,22 @@ export function Admin() {
 
   const login = async (event: React.FormEvent) => {
     event.preventDefault(); setBusy(true); setError('');
-    try { await request('GET'); setAuthenticated(true); }
+    try { await Promise.all([request('voice', 'GET'), request('chat', 'GET')]); setAuthenticated(true); }
     catch (cause) { setError(cause instanceof Error ? cause.message : '접속에 실패했습니다.'); }
     finally { setBusy(false); }
   };
 
   const toggle = async () => {
     setBusy(true); setError('');
-    try { await request('PUT', !enabled); }
+    try { await request('voice', 'PUT', !enabled); }
     catch (cause) { setError(cause instanceof Error ? cause.message : '변경에 실패했습니다.'); }
+    finally { setBusy(false); }
+  };
+
+  const toggleChat = async () => {
+    setBusy(true); setError('');
+    try { await request('chat', 'PUT', !chatEnabled); }
+    catch (cause) { setError(cause instanceof Error ? cause.message : '채팅 설정 변경에 실패했습니다.'); }
     finally { setBusy(false); }
   };
 
@@ -54,6 +63,10 @@ export function Admin() {
         <p className="admin-usage">이번 달 음성 사용량: <strong>{Math.floor(usedMinutes).toLocaleString()} / {limitMinutes.toLocaleString()} 참가자·분</strong></p>
         <p>끄면 새 음성 참여가 차단되고, 진행 중인 음성 회의도 종료됩니다. YES/NO 상태 기능은 계속 사용할 수 있습니다.</p>
         <button type="button" onClick={toggle} disabled={busy}>{busy ? '변경 중…' : enabled ? '모든 방의 음성 끄기' : '모든 방의 음성 켜기'}</button>
+        <hr className="admin-divider" />
+        <p className="admin-state">현재 모든 방의 채팅은 <strong>{chatEnabled ? '사용 가능' : '잠김'}</strong> 상태입니다.</p>
+        <p>채팅을 잠그면 기존 메시지는 그대로 보이지만 새로운 메시지를 보낼 수 없습니다. 사용자가 자신이 보낸 메시지를 삭제하는 기능은 계속 사용할 수 있습니다.</p>
+        <button type="button" onClick={toggleChat} disabled={busy}>{busy ? '변경 중…' : chatEnabled ? '모든 방의 채팅 잠그기' : '모든 방의 채팅 열기'}</button>
         <button type="button" className="admin-logout" onClick={() => { setPassword(''); setAuthenticated(false); setError(''); }}>관리 화면 닫기</button>
       </>}
       {error && <p role="alert" className="admin-error">{error}</p>}

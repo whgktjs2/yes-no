@@ -1,4 +1,6 @@
 @import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&family=Noto+Sans+KR:wght@400;500;600;700;900&display=swap');
+.chat-delete{display:grid;place-items:center;width:24px;height:24px;margin-left:auto;padding:0;border:0;border-radius:50%;background:transparent;color:#858a80}.chat-delete:hover:not(:disabled){background:#eee9e6;color:#a23d35}.chat-delete svg{width:14px;height:14px}.chat-locked{margin:0;padding:10px 16px;background:#f5e6df;border-top:1px solid #e8c9bf;color:#9a3f31;font-size:11px;text-align:center}
+.admin-divider{margin:24px 0;border:0;border-top:1px solid #d9ddd3}
 
 :root{font-family:'Manrope','Noto Sans KR',system-ui,sans-serif;color:#171916;background:#f5f4f0;font-synthesis:none;font-weight:500;--green:#67b96b;--red:#e4473b;--muted:#777b73;--line:#dedfd7}
 *{box-sizing:border-box}body{margin:0}button,input{font:inherit}button,a,input{-webkit-tap-highlight-color:transparent}button{cursor:pointer;color:inherit}button:disabled{cursor:default;opacity:.45}button:focus-visible,a:focus-visible,input:focus-visible{outline:3px solid #2751c7;outline-offset:4px}a{color:inherit;text-decoration:none}button{touch-action:manipulation}button, input{border-radius:0}svg{flex-shrink:0}button{transition:background .15s,transform .15s}button:active:not(:disabled){transform:translateY(1px)}

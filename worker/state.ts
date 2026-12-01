@@ -100,6 +100,19 @@ export function addChatMessage(state: RoomState, memberId: string, input: unknow
   return message;
 }
 
+export function deleteChatMessage(state: RoomState, memberId: string, messageId: unknown, now = Date.now()): boolean {
+  if (typeof messageId !== 'string' || !messageId || messageId.length > 100) throw new Error('INVALID_CHAT');
+  if (!state.members.some(member => member.id === memberId)) throw new Error('UNAUTHORIZED');
+  const messages = state.messages || [];
+  const message = messages.find(item => item.id === messageId);
+  if (!message) return false;
+  if (message.memberId !== memberId) throw new Error('FORBIDDEN');
+  state.messages = messages.filter(item => item.id !== messageId);
+  state.revision++;
+  state.lastActivity = now;
+  return true;
+}
+
 export function validPushSubscription(value: unknown): value is NonNullable<Member['push']> {
   if (!value || typeof value !== 'object') return false;
   const s = value as NonNullable<Member['push']>;

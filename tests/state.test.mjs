@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { addChatMessage, EMPTY_ROOM_EXPIRY_MS, OFFLINE_EVICTION_MS, emptyRoom, joinRoom, nextOfflineEviction, reconcilePresence, setChoice, setName, updateEmptySince, validPushSubscription } from '../worker/state.ts';
+import { addChatMessage, deleteChatMessage, EMPTY_ROOM_EXPIRY_MS, OFFLINE_EVICTION_MS, emptyRoom, joinRoom, nextOfflineEviction, reconcilePresence, setChoice, setName, updateEmptySince, validPushSubscription } from '../worker/state.ts';
 import { MAX_PARTICIPANTS, ROOM_PATTERN, currentMemberLabel, formatRoom, memberLabel, normalizeRoom } from '../shared/protocol.ts';
 
 test('Only four digit room codes are accepted and displayed', () => {
@@ -52,6 +52,18 @@ test('Chat keeps the latest 50 safe text messages with the sender label', () => 
   assert.equal(room.messages[49].senderLabel, '고릴라');
   assert.throws(() => addChatMessage(room, member.id, '   '), /INVALID_CHAT/);
   assert.throws(() => addChatMessage(room, member.id, '가'.repeat(201)), /INVALID_CHAT/);
+});
+
+test('A participant can delete only their own chat messages', () => {
+  const room = emptyRoom();
+  const owner = joinRoom(room, 'owner');
+  const other = joinRoom(room, 'other');
+  const message = addChatMessage(room, owner.id, 'delete me', 100);
+  assert.throws(() => deleteChatMessage(room, other.id, message.id, 200), /FORBIDDEN/);
+  assert.equal(room.messages.length, 1);
+  assert.equal(deleteChatMessage(room, owner.id, message.id, 300), true);
+  assert.equal(room.messages.length, 0);
+  assert.equal(deleteChatMessage(room, owner.id, message.id, 400), false);
 });
 
 test('A room remains available for twenty minutes after its last active member leaves', () => {
