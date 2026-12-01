@@ -38,7 +38,7 @@ function ChatPanel({ messages, selfId, connected, send, onClose }: {
   return <aside className="chat-panel" role="dialog" aria-modal="false" aria-labelledby="chat-title">
     <header><div><h2 id="chat-title">방 채팅</h2><span>최근 메시지 50개</span></div><button className="icon-button" onClick={onClose} aria-label="채팅 닫기"><Icon name="close" /></button></header>
     <div className="chat-list" ref={listRef} aria-live="polite">
-      {messages.length ? messages.map(message => { const mine = message.memberId === selfId; const senderLabel = mine && message.senderLabel === '상대방' ? '나' : message.senderLabel; return <article key={message.id} className={`chat-message ${mine ? 'mine' : ''}`}>
+      {messages.length ? messages.map(message => { const mine = message.memberId === selfId; const legacySafeLabel = message.senderLabel.replace(/^#\d+\s+/, ''); const senderLabel = mine && legacySafeLabel === '상대방' ? '나' : legacySafeLabel; return <article key={message.id} className={`chat-message ${mine ? 'mine' : ''}`}>
         <div><strong>{senderLabel}</strong><time dateTime={new Date(message.createdAt).toISOString()}>{new Date(message.createdAt).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' })}</time></div>
         <p>{message.text}</p>
       </article> }) : <p className="chat-empty">아직 메시지가 없습니다.<br />먼저 짧은 인사를 보내 보세요.</p>}
