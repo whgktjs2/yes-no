@@ -8,22 +8,28 @@ export function Admin() {
   const [chatEnabled, setChatEnabled] = useState(true);
   const [usedMinutes, setUsedMinutes] = useState(0);
   const [limitMinutes, setLimitMinutes] = useState(7500);
+  const [softLimitMinutes, setSoftLimitMinutes] = useState(7500);
+  const [hardLimitMinutes, setHardLimitMinutes] = useState(15000);
+  const [overageAllowed, setOverageAllowed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
-  const request = async (kind: 'voice' | 'chat', method: 'GET' | 'PUT', next?: boolean) => {
+  const request = async (kind: 'voice' | 'chat', method: 'GET' | 'PUT', setting?: { enabled?: boolean; allowOverage?: boolean }) => {
     if (!API_URL) throw new Error('서버 주소가 설정되지 않았습니다.');
     const response = await fetch(`${API_URL}/api/admin/${kind}`, {
       method,
       headers: { Authorization: `Bearer ${password}`, ...(method === 'PUT' ? { 'Content-Type': 'application/json' } : {}) },
-      ...(method === 'PUT' ? { body: JSON.stringify({ enabled: next }) } : {}),
+      ...(method === 'PUT' ? { body: JSON.stringify(setting) } : {}),
       cache: 'no-store',
     });
-    const data = await response.json() as { enabled?: boolean; usedMinutes?: number; limitMinutes?: number; error?: string };
+    const data = await response.json() as { enabled?: boolean; usedMinutes?: number; limitMinutes?: number; softLimitMinutes?: number; hardLimitMinutes?: number; overageAllowed?: boolean; error?: string };
     if (kind === 'chat' && typeof data.enabled === 'boolean') setChatEnabled(data.enabled);
     if (kind === 'voice' && typeof data.enabled === 'boolean') setEnabled(data.enabled);
     if (typeof data.usedMinutes === 'number') setUsedMinutes(data.usedMinutes);
     if (typeof data.limitMinutes === 'number') setLimitMinutes(data.limitMinutes);
+    if (typeof data.softLimitMinutes === 'number') setSoftLimitMinutes(data.softLimitMinutes);
+    if (typeof data.hardLimitMinutes === 'number') setHardLimitMinutes(data.hardLimitMinutes);
+    if (typeof data.overageAllowed === 'boolean') setOverageAllowed(data.overageAllowed);
     if (!response.ok) throw new Error(data.error || '설정을 확인하지 못했습니다.');
     return data;
   };
@@ -37,14 +43,21 @@ export function Admin() {
 
   const toggle = async () => {
     setBusy(true); setError('');
-    try { await request('voice', 'PUT', !enabled); }
+    try { await request('voice', 'PUT', { enabled: !enabled }); }
     catch (cause) { setError(cause instanceof Error ? cause.message : '변경에 실패했습니다.'); }
+    finally { setBusy(false); }
+  };
+
+  const toggleOverage = async () => {
+    setBusy(true); setError('');
+    try { await request('voice', 'PUT', { allowOverage: !overageAllowed }); }
+    catch (cause) { setError(cause instanceof Error ? cause.message : '초과 사용 설정 변경에 실패했습니다.'); }
     finally { setBusy(false); }
   };
 
   const toggleChat = async () => {
     setBusy(true); setError('');
-    try { await request('chat', 'PUT', !chatEnabled); }
+    try { await request('chat', 'PUT', { enabled: !chatEnabled }); }
     catch (cause) { setError(cause instanceof Error ? cause.message : '채팅 설정 변경에 실패했습니다.'); }
     finally { setBusy(false); }
   };
@@ -61,6 +74,9 @@ export function Admin() {
       </form> : <>
         <p className="admin-state">현재 모든 방의 음성 대화: <strong>{enabled ? '켜짐' : '꺼짐'}</strong></p>
         <p className="admin-usage">이번 달 음성 사용량: <strong>{Math.floor(usedMinutes).toLocaleString()} / {limitMinutes.toLocaleString()} 참가자·분</strong></p>
+        <p className="admin-state">7,500분 초과 사용: <strong>{overageAllowed ? `${hardLimitMinutes.toLocaleString()}분까지 허용됨` : '허용 안 됨'}</strong></p>
+        <p>{overageAllowed ? `이번 달에는 ${hardLimitMinutes.toLocaleString()}분까지 사용할 수 있습니다. 초과분에는 Cloudflare 사용 요금이 발생할 수 있습니다.` : `${softLimitMinutes.toLocaleString()}분에서 자동 중지됩니다. 직접 허용하면 이번 달에만 ${hardLimitMinutes.toLocaleString()}분까지 사용할 수 있습니다.`}</p>
+        <button type="button" onClick={toggleOverage} disabled={busy || usedMinutes >= hardLimitMinutes}>{busy ? '변경 중…' : overageAllowed ? '초과 사용 허용 취소' : `${hardLimitMinutes.toLocaleString()}분까지 초과 사용 허용`}</button>
         <p>끄면 새 음성 참여가 차단되고, 진행 중인 음성 회의도 종료됩니다. YES/NO 상태 기능은 계속 사용할 수 있습니다.</p>
         <button type="button" onClick={toggle} disabled={busy}>{busy ? '변경 중…' : enabled ? '모든 방의 음성 끄기' : '모든 방의 음성 켜기'}</button>
         <hr className="admin-divider" />

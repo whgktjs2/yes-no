@@ -19,3 +19,8 @@ export function recordVoiceUsage(previous: VoiceUsageState | undefined, room: st
 }
 
 export const usedVoiceMinutes = (state: VoiceUsageState) => state.participantMs / 60_000;
+
+export function voiceLimitPolicy(usedMinutes: number, softLimitMinutes: number, hardLimitMinutes: number, overageAllowed: boolean) {
+  const limitMinutes = overageAllowed ? hardLimitMinutes : softLimitMinutes;
+  return { limitMinutes, limitReached: usedMinutes >= limitMinutes };
+}

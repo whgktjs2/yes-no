@@ -2,7 +2,7 @@ import { DurableObject } from 'cloudflare:workers';
 import { buildPushPayload } from '@block65/webcrypto-web-push';
 import { currentMemberLabel, MAX_PARTICIPANTS, ROOM_PATTERN, type ServerMessage } from '../shared/protocol';
 import { addChatMessage, deleteChatMessage, EMPTY_ROOM_EXPIRY_MS, emptyRoom, joinRoom, nextOfflineEviction, reconcilePresence, setChoice, setName, updateEmptySince, validPushSubscription, type RoomState, type Member } from './state';
-import { emptyVoiceUsage, recordVoiceUsage, usedVoiceMinutes, type VoiceUsageState } from './voice-usage';
+import { emptyVoiceUsage, recordVoiceUsage, usedVoiceMinutes, voiceLimitPolicy, type VoiceUsageState } from './voice-usage';
 
 interface Env {
   ROOMS: DurableObjectNamespace<Room>;
@@ -17,11 +17,13 @@ interface Env {
   RTK_VOICE_PRESET?: string;
   VOICE_ADMIN_PASSWORD?: string;
   VOICE_MONTHLY_LIMIT_MINUTES?: string;
+  VOICE_MONTHLY_EXTENDED_LIMIT_MINUTES?: string;
 }
 interface Attachment { memberId?: string; lastSeen: number; visible: boolean; lastChange?: number; lastChat?: number }
 const HEARTBEAT_TIMEOUT = 25_000;
 const CHECK_INTERVAL = 5_000;
 const DEFAULT_VOICE_MONTHLY_LIMIT_MINUTES = 7_500;
+const DEFAULT_VOICE_MONTHLY_EXTENDED_LIMIT_MINUTES = 15_000;
 const json = (data: unknown, status = 200) => Response.json(data, { status });
 const origins = (env: Env) => env.ALLOWED_ORIGINS.split(',').map(s => s.trim()).filter(Boolean);
 const pushEnabled = (env: Env) => !!(env.VAPID_PUBLIC_KEY && env.VAPID_PRIVATE_KEY && env.VAPID_SUBJECT);
@@ -59,7 +61,8 @@ export default {
       else {
         let body: unknown;
         try { body = await request.json(); } catch { body = null; }
-        if (!body || typeof body !== 'object' || typeof (body as { enabled?: unknown }).enabled !== 'boolean') response = json({ error: '잘못된 설정입니다.' }, 400);
+        const setting = body as { enabled?: unknown; allowOverage?: unknown } | null;
+        if (!setting || (typeof setting.enabled !== 'boolean' && typeof setting.allowOverage !== 'boolean')) response = json({ error: '잘못된 설정입니다.' }, 400);
         else response = await voiceGate(env).fetch('https://voice.internal/state', { method: 'PUT', body: JSON.stringify(body) });
       }
     } else if (url.pathname === '/api/admin/chat' && ['GET', 'PUT'].includes(request.method)) {
@@ -105,6 +108,11 @@ export class VoiceGate extends DurableObject<Env> {
     const configured = Number(this.env.VOICE_MONTHLY_LIMIT_MINUTES);
     return Number.isFinite(configured) && configured > 0 ? configured : DEFAULT_VOICE_MONTHLY_LIMIT_MINUTES;
   }
+  private extendedLimitMinutes() {
+    const minimum = this.limitMinutes();
+    const configured = Number(this.env.VOICE_MONTHLY_EXTENDED_LIMIT_MINUTES);
+    return Number.isFinite(configured) && configured > minimum ? configured : Math.max(DEFAULT_VOICE_MONTHLY_EXTENDED_LIMIT_MINUTES, minimum);
+  }
   private async usage(now = Date.now()) {
     const stored = await this.ctx.storage.get<VoiceUsageState>('voiceUsage');
     const current = !stored || stored.month !== emptyVoiceUsage(now).month ? emptyVoiceUsage(now) : stored;
@@ -114,8 +122,11 @@ export class VoiceGate extends DurableObject<Env> {
   private async stateResponse() {
     const usage = await this.usage();
     const usedMinutes = usedVoiceMinutes(usage);
-    const limitMinutes = this.limitMinutes();
-    return { enabled: await this.enabled() && usedMinutes < limitMinutes, usedMinutes, limitMinutes, limitReached: usedMinutes >= limitMinutes };
+    const softLimitMinutes = this.limitMinutes();
+    const hardLimitMinutes = this.extendedLimitMinutes();
+    const overageAllowed = await this.ctx.storage.get<string>('overageMonth') === usage.month;
+    const { limitMinutes, limitReached } = voiceLimitPolicy(usedMinutes, softLimitMinutes, hardLimitMinutes, overageAllowed);
+    return { enabled: await this.enabled() && !limitReached, usedMinutes, limitMinutes, softLimitMinutes, hardLimitMinutes, overageAllowed, limitReached };
   }
 
   private async disconnectRooms(): Promise<number> {
@@ -175,11 +186,29 @@ export class VoiceGate extends DurableObject<Env> {
       return json(state);
     }
     if (path === '/state' && request.method === 'PUT') {
-      const { enabled } = await request.json() as { enabled?: boolean };
+      const { enabled, allowOverage } = await request.json() as { enabled?: boolean; allowOverage?: boolean };
+      if (typeof allowOverage === 'boolean') {
+        const usage = await this.usage();
+        const usedMinutes = usedVoiceMinutes(usage);
+        if (allowOverage) {
+          const hardLimitMinutes = this.extendedLimitMinutes();
+          if (usedMinutes >= hardLimitMinutes) return json({ ...await this.stateResponse(), error: '15,000분의 최대 음성 사용 한도에 도달했습니다.' }, 409);
+          await this.ctx.storage.put('overageMonth', usage.month);
+          await this.ctx.storage.put('enabled', true);
+          return json(await this.stateResponse());
+        }
+        await this.ctx.storage.delete('overageMonth');
+        if (usedMinutes >= this.limitMinutes()) {
+          await this.ctx.storage.put('enabled', false);
+          const failed = await this.disconnectRooms();
+          if (failed) return json({ ...await this.stateResponse(), error: `${failed}개 방의 음성 종료를 재시도 중입니다.` }, 502);
+        }
+        return json(await this.stateResponse());
+      }
       if (typeof enabled !== 'boolean') return json({ error: 'INVALID_STATE' }, 400);
       if (enabled) {
         const state = await this.stateResponse();
-        if (state.limitReached) return json({ ...state, error: '월간 음성 사용 한도에 도달했습니다.' }, 409);
+        if (state.limitReached) return json({ ...state, error: state.overageAllowed ? '15,000분의 최대 음성 사용 한도에 도달했습니다.' : '7,500분을 초과하려면 관리자 화면에서 초과 사용을 허용해 주세요.' }, 409);
         if (!await this.enabled() && (await this.rooms()).length && await this.disconnectRooms())
           return json({ error: '진행 중인 음성을 모두 종료하지 못했습니다. 잠시 후 다시 시도해 주세요.', enabled: false }, 502);
         await this.ctx.storage.put('enabled', true);

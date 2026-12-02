@@ -7,7 +7,8 @@
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Room"] }, { "tag": "v2", "new_sqlite_classes": ["VoiceGate"] }],
   "vars": {
     "ALLOWED_ORIGINS": "https://whgktjs2.github.io,http://127.0.0.1:5173,http://localhost:5173",
-    "VOICE_MONTHLY_LIMIT_MINUTES": "7500"
+    "VOICE_MONTHLY_LIMIT_MINUTES": "7500",
+    "VOICE_MONTHLY_EXTENDED_LIMIT_MINUTES": "15000"
 
   }
 }
