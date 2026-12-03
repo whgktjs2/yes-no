@@ -224,7 +224,7 @@ function App() {
     {!room ? <div className="lobby-content">
       <div className="intro"><span className="eyebrow"><i /> TOGETHER, IN REAL TIME</span><h1>말 대신,<br /><span>YES 또는 NO.</span></h1><p>같은 생각인지, 지금 괜찮은지.<br />작은 신호 하나로 서로의 상태를 확인하세요.</p></div>
       <div className="lobby-sample" aria-hidden="true"><div className="sample-no"><span>상대방</span><strong>NO</strong></div><div className="sample-yes"><span>나</span><strong>YES</strong></div></div>
-      <div className="join-card"><div className="join-card-heading"><h2>함께 시작하기</h2><span>최대 {MAX_PARTICIPANTS}명</span></div>
+      <div className="join-card"><div className="join-card-heading"><h2>시작하기</h2><span>최대 {MAX_PARTICIPANTS}명</span></div>
         <button className="primary-button create-button" onClick={createRoom} disabled={busy}>{busy ? '방 만드는 중…' : '새 방 만들기'}<Icon name="arrow" /></button>
         <div className="divider"><span>초대받으셨나요?</span></div>
         <form onSubmit={join}><label htmlFor="room-input">방 코드 또는 초대 링크</label><div className="input-row"><input id="room-input" type="text" inputMode="numeric" value={input} onChange={e => setInput(e.target.value)} placeholder="방 코드를 입력하세요" autoComplete="off" spellCheck={false} /><button className="join-button" type="submit" aria-label="방 참여하기"><Icon name="arrow" /></button></div></form>

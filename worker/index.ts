@@ -559,7 +559,7 @@ export class Room extends DurableObject<Env> {
     await Promise.allSettled(members.filter(m => m.id !== sender.id && m.push && !visible.has(m.id)).map(async recipient => {
       const subscription = recipient.push!;
       const label = currentMemberLabel(members, sender.id, '상대방');
-      const payload = await buildPushPayload({ data: JSON.stringify({ title: 'YES / NO', body: `${label}의 상태가 ${sender.choice}로 변경되었습니다.`, eventId, url: recipient.appUrl }), options: { ttl: 60 } }, subscription, {
+      const payload = await buildPushPayload({ data: JSON.stringify({ title: 'YES / NO', body: `${label}의 상태가 변경되었습니다.`, eventId, url: recipient.appUrl }), options: { ttl: 60 } }, subscription, {
         subject: this.env.VAPID_SUBJECT!, publicKey: this.env.VAPID_PUBLIC_KEY!, privateKey: this.env.VAPID_PRIVATE_KEY!,
       });
       const result = await fetch(subscription.endpoint, { ...payload, redirect: 'error', signal: AbortSignal.timeout(10_000) });

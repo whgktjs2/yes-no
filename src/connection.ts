@@ -58,7 +58,7 @@ export function useRoom(room: string | null, notify: (text: string) => void) {
         } else if (message.type === 'changed' && latest.current && !seen.has(message.eventId)) {
           seen.add(message.eventId);
           if (seen.size > 100) seen.delete(seen.values().next().value!);
-          notifyRef.current(`${peerLabel(latest.current, message.memberId)}의 상태가 ${message.choice}로 변경되었습니다.`);
+          notifyRef.current(`${peerLabel(latest.current, message.memberId)}의 상태가 변경되었습니다.`);
         } else if (message.type === 'error') {
           setPending(null);
           if (message.code === 'CHAT_DISABLED') setChatEnabled(false);
