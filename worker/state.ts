@@ -7,7 +7,7 @@ export interface Member {
   voice?: { id: string; token: string; expiresAt: number };
   voiceJoined?: boolean; voiceMuted?: boolean; voiceReconnecting?: boolean;
 }
-export interface RoomState { members: Member[]; messages?: ChatMessage[]; nextSlot: number; revision: number; lastActivity: number; emptySince?: number; voiceMeetingId?: string }
+export interface RoomState { members: Member[]; messages?: ChatMessage[]; nextSlot: number; revision: number; lastActivity: number; emptySince?: number; voiceMeetingId?: string; accessGrants?: Record<string, number> }
 export const emptyRoom = (): RoomState => { const now = Date.now(); return { members: [], messages: [], nextSlot: 1, revision: 0, lastActivity: now, emptySince: now }; };
 export const OFFLINE_EVICTION_MS = 10 * 60 * 1000;
 export const EMPTY_ROOM_EXPIRY_MS = 20 * 60 * 1000;

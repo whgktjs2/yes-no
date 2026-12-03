@@ -13,9 +13,11 @@ export function tokenFor(room: string) {
   if (!token) { token = [...crypto.getRandomValues(new Uint8Array(32))].map(b => b.toString(16).padStart(2, '0')).join(''); storageSet(key, token); sessionTokens.set(key, token); }
   return token;
 }
+export function newRoomToken() { return [...crypto.getRandomValues(new Uint8Array(32))].map(b => b.toString(16).padStart(2, '0')).join(''); }
+export function saveRoomToken(room: string, token: string) { const key = `yn:token:${room}`; storageSet(key, token); sessionTokens.set(key, token); }
 export const peerLabel = (snapshot: Snapshot, memberId: string) => currentMemberLabel(snapshot.members, memberId, '상대방');
 
-export function useRoom(room: string | null, notify: (text: string) => void) {
+export function useRoom(room: string | null, notify: (text: string) => void, turnstileToken?: string) {
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [status, setStatus] = useState<ConnectionStatus>('connecting');
   const [error, setError] = useState('');
@@ -46,7 +48,7 @@ export function useRoom(room: string | null, notify: (text: string) => void) {
       const ws = new WebSocket(url);
       wsRef.current = ws;
       lastReceived = Date.now();
-      ws.onopen = () => ws.send(JSON.stringify({ type: 'hello', token: tokenFor(room), visible: !document.hidden }));
+      ws.onopen = () => ws.send(JSON.stringify({ type: 'hello', token: tokenFor(room), turnstileToken, visible: !document.hidden }));
       ws.onmessage = event => {
         if (stopped || ws !== wsRef.current) return;
         lastReceived = Date.now();
@@ -62,7 +64,7 @@ export function useRoom(room: string | null, notify: (text: string) => void) {
         } else if (message.type === 'error') {
           setPending(null);
           if (message.code === 'CHAT_DISABLED') setChatEnabled(false);
-          if (['ROOM_FULL', 'ROOM_NOT_FOUND', 'BAD_TOKEN', 'UNAUTHORIZED', 'TOO_MANY_CONNECTIONS'].includes(message.code)) {
+          if (['ROOM_FULL', 'ROOM_NOT_FOUND', 'BAD_TOKEN', 'UNAUTHORIZED', 'TOO_MANY_CONNECTIONS', 'TURNSTILE_REQUIRED'].includes(message.code)) {
             fatal = true; setError(message.message); setStatus('error');
           } else notifyRef.current(message.message);
         } else if (message.type === 'subscribed') {
@@ -124,7 +126,7 @@ export function useRoom(room: string | null, notify: (text: string) => void) {
       document.removeEventListener('visibilitychange', onVisible);
       wsRef.current?.close(); wsRef.current = null;
     };
-  }, [room, attempt]);
+  }, [room, attempt, turnstileToken]);
 
   const send = useCallback((message: unknown) => {
     if (wsRef.current?.readyState !== WebSocket.OPEN) return false;

@@ -10,6 +10,7 @@ jobs:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
       ALLOWED_ORIGINS: ${{ vars.ALLOWED_ORIGINS }}
+      TURNSTILE_SITE_KEY: ${{ vars.TURNSTILE_SITE_KEY }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -19,6 +20,9 @@ jobs:
       - run: npm ci
       - run: npm run check
       - run: npm test
+      - run: npm run security:check
       - name: Check allowed origins
-        run: node -e "if (!process.env.ALLOWED_ORIGINS?.startsWith('https://')) throw new Error('Set ALLOWED_ORIGINS to your GitHub Pages origin, for example https://username.github.io')"
-      - run: npm run deploy:api -- --var "ALLOWED_ORIGINS:$ALLOWED_ORIGINS"
+        run: node -e "const v=process.env.ALLOWED_ORIGINS||''; if (!/^https:\/\/[a-z0-9.-]+(?::\d+)?$/i.test(v)) throw new Error('ALLOWED_ORIGINS must be one production origin without a path or comma')"
+      - name: Check Turnstile site key
+        run: node -e "if (!process.env.TURNSTILE_SITE_KEY) throw new Error('Set repository variable TURNSTILE_SITE_KEY')"
+      - run: npm run deploy:api -- --var "ALLOWED_ORIGINS:$ALLOWED_ORIGINS" --var "TURNSTILE_SITE_KEY:$TURNSTILE_SITE_KEY"

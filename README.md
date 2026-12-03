@@ -85,6 +85,18 @@ npx wrangler login
 }
 ```
 
+운영 값에는 GitHub Pages 출처 하나만 넣습니다. `localhost`, `127.0.0.1`, 쉼표로 구분한 추가 주소는 넣지 않습니다. 로컬 개발 주소는 `npm run dev:api` 명령이 실행될 때만 별도로 주입됩니다.
+
+### Turnstile 보안 확인 설정
+
+Cloudflare 대시보드에서 **Turnstile → Add widget**으로 위젯을 만들고, 허용 호스트 이름에 `myname.github.io`를 등록합니다. 공개 가능한 **Site key**는 `worker/wrangler.jsonc`의 `TURNSTILE_SITE_KEY`에 넣고, 절대 공개하면 안 되는 **Secret key**는 프로젝트 폴더의 PowerShell에서 다음 명령으로 Worker 암호 저장소에 넣습니다.
+
+```powershell
+npx wrangler secret put TURNSTILE_SECRET_KEY --config worker/wrangler.jsonc
+```
+
+두 키가 모두 설정된 경우에만 Turnstile이 켜집니다. 방 생성과 새 참여자 입장은 Worker의 Siteverify 검증을 통과해야 합니다. Secret key는 `.env`, `wrangler.jsonc`, GitHub 코드, 채팅에 붙여 넣지 않습니다.
+
 개발 주소도 계속 허용하려면 쉼표로 추가합니다. 배포한 뒤 표시되는 `https://yes-no-together-api.<계정>.workers.dev` 주소를 기록합니다.
 
 ```sh
@@ -121,9 +133,16 @@ npx wrangler secret put RTK_API_TOKEN --config worker/wrangler.jsonc
 
 ### 4. 선택: GitHub Actions에서 서버도 배포
 
-저장소의 Actions **Secrets**에 `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`를 설정하고, **Variables**에 `ALLOWED_ORIGINS`를 설정합니다. API 토큰에는 해당 계정의 Worker 배포에 필요한 권한을 부여합니다.
+저장소의 Actions **Secrets**에 배포 전용 `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`를 설정하고, **Variables**에 `ALLOWED_ORIGINS`, `TURNSTILE_SITE_KEY`를 설정합니다. `ALLOWED_ORIGINS`에는 `https://myname.github.io`처럼 운영 출처 하나만 입력합니다. 배포 토큰은 Cloudflare의 **Edit Cloudflare Workers** 템플릿을 바탕으로 이 계정에만 범위를 제한하고, RealtimeKit용 `RTK_API_TOKEN`과 절대 재사용하지 않습니다.
 
 **Actions → Deploy realtime API → Run workflow**로 실행할 수 있습니다. 이 워크플로는 수동 실행 방식입니다. 웹 화면의 서버 주소가 달라지면 `VITE_API_URL`도 변경하고 화면을 다시 배포합니다.
+
+### 비밀키와 토큰 관리
+
+- Worker 런타임 비밀값(`RTK_API_TOKEN`, `TURNSTILE_SECRET_KEY`, `VOICE_ADMIN_PASSWORD`, VAPID 개인키)은 `wrangler secret put`으로만 저장합니다.
+- GitHub Actions에는 배포 전용 토큰만 저장합니다. 토큰 값은 로그, README, 소스 코드에 기록하지 않습니다.
+- 실수로 노출한 토큰은 값을 지우는 것만으로 충분하지 않습니다. Cloudflare에서 즉시 폐기한 뒤 새 토큰을 발급하고 Worker/GitHub Secret을 교체합니다.
+- 커밋 전 `npm run security:check`를 실행하면 추적 중인 파일에 Cloudflare 토큰이나 개인키가 들어갔는지 검사합니다. 배포 워크플로도 이 검사를 자동 실행합니다.
 
 ## 시스템 알림 설정
 

@@ -18,8 +18,10 @@ interface Env {
   VOICE_ADMIN_PASSWORD?: string;
   VOICE_MONTHLY_LIMIT_MINUTES?: string;
   VOICE_MONTHLY_EXTENDED_LIMIT_MINUTES?: string;
+  TURNSTILE_SITE_KEY?: string;
+  TURNSTILE_SECRET_KEY?: string;
 }
-interface Attachment { memberId?: string; lastSeen: number; visible: boolean; lastChange?: number; lastChat?: number }
+interface Attachment { memberId?: string; lastSeen: number; visible: boolean; lastChange?: number; lastChat?: number; remoteIp?: string }
 const HEARTBEAT_TIMEOUT = 25_000;
 const CHECK_INTERVAL = 5_000;
 const DEFAULT_VOICE_MONTHLY_LIMIT_MINUTES = 7_500;
@@ -28,6 +30,23 @@ const json = (data: unknown, status = 200) => Response.json(data, { status });
 const origins = (env: Env) => env.ALLOWED_ORIGINS.split(',').map(s => s.trim()).filter(Boolean);
 const pushEnabled = (env: Env) => !!(env.VAPID_PUBLIC_KEY && env.VAPID_PRIVATE_KEY && env.VAPID_SUBJECT);
 const voiceGate = (env: Env) => env.VOICE_GATE.get(env.VOICE_GATE.idFromName('global'));
+const turnstileEnabled = (env: Env) => !!(env.TURNSTILE_SITE_KEY && env.TURNSTILE_SECRET_KEY);
+async function verifyTurnstile(env: Env, token: unknown, remoteIp?: string) {
+  if (!turnstileEnabled(env)) return true;
+  if (typeof token !== 'string' || token.length < 20 || token.length > 2048) return false;
+  const body = new FormData();
+  body.set('secret', env.TURNSTILE_SECRET_KEY!);
+  body.set('response', token);
+  if (remoteIp) body.set('remoteip', remoteIp);
+  try {
+    const response = await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', { method: 'POST', body, signal: AbortSignal.timeout(8_000) });
+    const result = await response.json() as { success?: boolean };
+    return response.ok && result.success === true;
+  } catch (error) {
+    console.error('Turnstile verification failed', error);
+    return false;
+  }
+}
 async function adminAuthorized(request: Request, env: Env) {
   const secret = env.VOICE_ADMIN_PASSWORD;
   const supplied = request.headers.get('Authorization')?.replace(/^Bearer /i, '') || '';
@@ -44,14 +63,16 @@ export default {
     if (!origin || !origins(env).includes(origin)) return json({ error: '허용되지 않은 접속 주소입니다.' }, 403);
     const cors = {
       'Access-Control-Allow-Origin': origin, 'Access-Control-Allow-Methods': 'GET, POST, PUT, OPTIONS',
-      'Access-Control-Allow-Headers': 'Content-Type, X-Room-Token, Authorization', 'Vary': 'Origin', 'Cache-Control': 'no-store',
+      'Access-Control-Allow-Headers': 'Content-Type, X-Room-Token, Authorization', 'Access-Control-Max-Age': '600',
+      'Vary': 'Origin', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer',
     };
     if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
     let response: Response;
     if (url.pathname === '/api/config' && request.method === 'GET') {
-      response = json({ pushPublicKey: pushEnabled(env) ? env.VAPID_PUBLIC_KEY : null });
+      response = json({ pushPublicKey: pushEnabled(env) ? env.VAPID_PUBLIC_KEY : null, turnstileSiteKey: turnstileEnabled(env) ? env.TURNSTILE_SITE_KEY : null });
     } else if (url.pathname === '/api/voice-policy' && request.method === 'GET') {
-      response = await voiceGate(env).fetch('https://voice.internal/state');
+      const policy = await voiceGate(env).fetch('https://voice.internal/state');
+      response = json({ enabled: policy.ok && (await policy.json() as { enabled?: boolean }).enabled === true });
     } else if (url.pathname === '/api/chat-policy' && request.method === 'GET') {
       response = await voiceGate(env).fetch('https://voice.internal/chat-state');
     } else if (url.pathname === '/api/admin/voice' && ['GET', 'PUT'].includes(request.method)) {
@@ -76,15 +97,23 @@ export default {
         else response = await voiceGate(env).fetch('https://voice.internal/chat-state', { method: 'PUT', body: JSON.stringify(body) });
       }
     } else if (url.pathname === '/api/rooms' && request.method === 'POST') {
+      let body: { turnstileToken?: unknown; roomToken?: unknown } = {};
+      try { body = await request.json() as typeof body; } catch { /* Optional when Turnstile is disabled. */ }
+      if (!await verifyTurnstile(env, body.turnstileToken, request.headers.get('CF-Connecting-IP') || undefined)) {
+        response = json({ error: '보안 확인을 완료해 주세요.' }, 403);
+      } else if (turnstileEnabled(env) && (typeof body.roomToken !== 'string' || !/^[a-f0-9]{64}$/.test(body.roomToken))) {
+        response = json({ error: '요청을 다시 시도해 주세요.' }, 400);
+      } else {
       response = json({ error: '빈 방 코드를 찾지 못했습니다. 잠시 후 다시 시도해 주세요.' }, 503);
       for (let attempt = 0; attempt < 32; attempt++) {
         const code = String(1000 + (crypto.getRandomValues(new Uint16Array(1))[0] % 9000));
         const stub = env.ROOMS.get(env.ROOMS.idFromName(code));
-        const result = await stub.fetch(new Request('https://room.internal/init', { method: 'POST' }));
+        const result = await stub.fetch(new Request('https://room.internal/init', { method: 'POST', body: JSON.stringify({ roomToken: body.roomToken }) }));
         if (result.status === 409) continue;
         if (!result.ok) throw new Error('ROOM_INIT_FAILED');
         response = json({ code }, 201);
         break;
+      }
       }
     } else {
       const voice = url.pathname.match(/^\/api\/rooms\/(\d{4})\/voice$/);
@@ -286,13 +315,19 @@ export class Room extends DurableObject<Env> {
     if (path.endsWith('/voice') && request.method === 'POST') return this.voiceToken(request);
     if (path === '/init' && request.method === 'POST') {
       if (this.room) return json({ error: 'ROOM_EXISTS' }, 409);
-      this.room = emptyRoom(); await this.save(); await this.schedule();
+      let body: { roomToken?: unknown } = {};
+      try { body = await request.json() as typeof body; } catch { /* Optional when Turnstile is disabled. */ }
+      this.room = emptyRoom();
+      if (turnstileEnabled(this.env) && typeof body.roomToken === 'string' && /^[a-f0-9]{64}$/.test(body.roomToken)) {
+        this.room.accessGrants = { [body.roomToken]: Date.now() + 5 * 60_000 };
+      }
+      await this.save(); await this.schedule();
       return json({ ok: true });
     }
     const pair = new WebSocketPair();
     const [client, server] = Object.values(pair);
     this.ctx.acceptWebSocket(server);
-    server.serializeAttachment({ lastSeen: Date.now(), visible: true } satisfies Attachment);
+    server.serializeAttachment({ lastSeen: Date.now(), visible: true, remoteIp: request.headers.get('CF-Connecting-IP') || undefined } satisfies Attachment);
     if (!this.room) this.fail(server, 'ROOM_NOT_FOUND', '방을 찾을 수 없거나 만료되었습니다.', true);
     else if (this.ctx.getWebSockets().length > MAX_PARTICIPANTS * 3) this.fail(server, 'TOO_MANY_CONNECTIONS', '잠시 후 다시 연결해 주세요.', true);
     await this.schedule();
@@ -421,9 +456,8 @@ export class Room extends DurableObject<Env> {
       if (!await this.voiceAllowed(true)) { await this.forceVoiceOff(); return json({ error: '관리자가 음성 대화를 껐습니다.' }, 403); }
       return json({ authToken });
     } catch (cause) {
-      const detail = cause instanceof Error && /^(회의 생성|참여자 등록) 실패: HTTP \d+/.test(cause.message)
-        ? ` (${cause.message})` : '';
-      return json({ error: `음성 연결을 준비하지 못했습니다${detail}. 설정과 연결을 확인해 주세요.` }, 502);
+      console.error('Voice token preparation failed', cause);
+      return json({ error: '음성 연결을 준비하지 못했습니다. 잠시 후 다시 시도해 주세요.' }, 502);
     }
   }
 
@@ -440,6 +474,14 @@ export class Room extends DurableObject<Env> {
     if (data.type === 'hello') {
       if (attachment.memberId) return;
       if (typeof data.token !== 'string' || !/^[a-f0-9]{64}$/.test(data.token)) return this.fail(ws, 'BAD_TOKEN', '다시 접속해 주세요.', true);
+      const existingMember = this.room.members.some(member => member.token === data.token);
+      if (turnstileEnabled(this.env) && !existingMember) {
+        const granted = (this.room.accessGrants?.[data.token] || 0) >= Date.now();
+        if (!granted && !await verifyTurnstile(this.env, data.turnstileToken, attachment.remoteIp)) {
+          return this.fail(ws, 'TURNSTILE_REQUIRED', '보안 확인을 완료한 뒤 다시 참여해 주세요.', true);
+        }
+        if (this.room.accessGrants) delete this.room.accessGrants[data.token];
+      }
       if (await this.refreshPresence()) this.broadcast();
       let member: Member;
       try { member = joinRoom(this.room, data.token); }

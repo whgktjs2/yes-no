@@ -1,6 +1,6 @@
 import { StrictMode, useCallback, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { API_URL, peerLabel, storageGet, storageRemove, storageSet, useRoom } from './connection';
+import { API_URL, newRoomToken, peerLabel, saveRoomToken, storageGet, storageRemove, storageSet, useRoom } from './connection';
 import { emptyPeerOrder, nextDemotionAt, reconcilePeerOrder } from './peer-order';
 import { VoiceControls } from './voice';
 import { Admin } from './admin';
@@ -63,6 +63,38 @@ function readRoom() {
 const invitation = (room: string) => `${location.origin}${location.pathname}#room=${room}`;
 const workerReady = () => navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js`).then(() => navigator.serviceWorker.ready);
 
+declare global {
+  interface Window { turnstile?: { render: (target: HTMLElement, options: Record<string, unknown>) => string; remove: (id: string) => void } }
+}
+
+function TurnstileWidget({ siteKey, nonce, onToken }: { siteKey: string; nonce: number; onToken: (token: string) => void }) {
+  const host = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    let widgetId = '';
+    const render = () => {
+      if (!host.current || !window.turnstile) return;
+      widgetId = window.turnstile.render(host.current, {
+        sitekey: siteKey, theme: 'light', size: 'flexible',
+        callback: onToken,
+        'expired-callback': () => onToken(''),
+        'error-callback': () => onToken(''),
+      });
+    };
+    const existing = document.querySelector<HTMLScriptElement>('script[data-turnstile-script]');
+    if (window.turnstile) render();
+    else if (existing) existing.addEventListener('load', render, { once: true });
+    else {
+      const script = document.createElement('script');
+      script.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
+      script.async = true; script.defer = true; script.dataset.turnstileScript = 'true';
+      script.addEventListener('load', render, { once: true });
+      document.head.appendChild(script);
+    }
+    return () => { existing?.removeEventListener('load', render); if (widgetId && window.turnstile) window.turnstile.remove(widgetId); };
+  }, [siteKey, nonce, onToken]);
+  return <div className="turnstile-wrap"><div ref={host} /></div>;
+}
+
 function StatusPanel({ member, label, connected, speaking = false, mine = false, onRename, children }: {
   member?: MemberView; label: string; connected: boolean; speaking?: boolean; mine?: boolean; onRename?: () => void; children?: React.ReactNode;
 }) {
@@ -80,8 +112,9 @@ function StatusPanel({ member, label, connected, speaking = false, mine = false,
 }
 
 function App() {
-  const [room, setRoom] = useState<string | null>(readRoom);
-  const [input, setInput] = useState('');
+  const initialRoom = useRef(readRoom());
+  const [room, setRoom] = useState<string | null>(null);
+  const [input, setInput] = useState(initialRoom.current || '');
   const [busy, setBusy] = useState(false);
   const [formError, setFormError] = useState('');
   const [toasts, setToasts] = useState<{ id: number; text: string }[]>([]);
@@ -89,6 +122,9 @@ function App() {
   const [nameInput, setNameInput] = useState('');
   const [speakingIds, setSpeakingIds] = useState<Set<string>>(new Set());
   const [pushKey, setPushKey] = useState<string | null>(null);
+  const [turnstileSiteKey, setTurnstileSiteKey] = useState<string | null>(null);
+  const [turnstileToken, setTurnstileToken] = useState('');
+  const [turnstileNonce, setTurnstileNonce] = useState(0);
   const [pushBusy, setPushBusy] = useState(false);
   const [chatOpen, setChatOpen] = useState(false);
   const [lastReadMessageId, setLastReadMessageId] = useState<string | null>(null);
@@ -98,7 +134,7 @@ function App() {
     setToasts(items => [...items.slice(-2), { id, text }]);
     setTimeout(() => setToasts(items => items.filter(item => item.id !== id)), 4500);
   }, []);
-  const connection = useRoom(room, notify);
+  const connection = useRoom(room, notify, turnstileToken || undefined);
   const { snapshot, status, error, pending, pushOn } = connection;
   const online = status === 'connected';
   const self = snapshot?.members.find(m => m.id === snapshot.selfId);
@@ -136,11 +172,15 @@ function App() {
 
   useEffect(() => {
     if (!API_URL) return;
-    fetch(`${API_URL}/api/config`).then(r => r.json()).then(data => setPushKey(data.pushPublicKey || null)).catch(() => {});
+    fetch(`${API_URL}/api/config`).then(r => r.json()).then(data => {
+      setPushKey(data.pushPublicKey || null);
+      setTurnstileSiteKey(data.turnstileSiteKey || null);
+      if (!data.turnstileSiteKey && initialRoom.current) enter(initialRoom.current);
+    }).catch(() => {});
     if ('serviceWorker' in navigator) workerReady().catch(() => {});
   }, []);
   useEffect(() => {
-    const handler = () => { const next = readRoom(); setRoom(next); };
+    const handler = () => { const next = readRoom(); if (next) setInput(next); else setRoom(null); };
     window.addEventListener('hashchange', handler);
     return () => window.removeEventListener('hashchange', handler);
   }, []);
@@ -161,13 +201,16 @@ function App() {
   async function createRoom() {
     if (!API_URL) return setFormError('배포할 서버 주소를 먼저 설정해 주세요. README의 배포 안내를 확인할 수 있습니다.');
     setBusy(true); setFormError('');
+    if (turnstileSiteKey && !turnstileToken) { setBusy(false); return setFormError('보안 확인을 먼저 완료해 주세요.'); }
     try {
-      const result = await fetch(`${API_URL}/api/rooms`, { method: 'POST', signal: AbortSignal.timeout(12_000) });
+      const roomToken = newRoomToken();
+      const result = await fetch(`${API_URL}/api/rooms`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ turnstileToken, roomToken }), signal: AbortSignal.timeout(12_000) });
       const data = await result.json();
       if (!result.ok) throw new Error(data.error || '방을 만들지 못했습니다.');
+      saveRoomToken(data.code, roomToken);
       enter(data.code);
     } catch (e) { setFormError(e instanceof TypeError ? '서버에 연결하지 못했습니다. 연결 상태를 확인해 주세요.' : (e as Error).message); }
-    finally { setBusy(false); }
+    finally { setBusy(false); setTurnstileToken(''); setTurnstileNonce(value => value + 1); }
   }
   function join(event: React.FormEvent) {
     event.preventDefault();
@@ -176,6 +219,7 @@ function App() {
     const code = normalizeRoom(value);
     if (!ROOM_PATTERN.test(code)) return setFormError('숫자 4자리 방 코드 또는 초대 링크를 입력해 주세요.');
     if (!API_URL) return setFormError('배포할 서버 주소를 먼저 설정해 주세요.');
+    if (turnstileSiteKey && !turnstileToken) return setFormError('보안 확인을 먼저 완료해 주세요.');
     enter(code);
   }
   function leave() {
@@ -225,6 +269,7 @@ function App() {
       <div className="intro"><span className="eyebrow"><i /> TOGETHER, IN REAL TIME</span><h1>말 대신,<br /><span>YES 또는 NO.</span></h1><p>같은 생각인지, 지금 괜찮은지.<br />작은 신호 하나로 서로의 상태를 확인하세요.</p></div>
       <div className="lobby-sample" aria-hidden="true"><div className="sample-no"><span>상대방</span><strong>NO</strong></div><div className="sample-yes"><span>나</span><strong>YES</strong></div></div>
       <div className="join-card"><div className="join-card-heading"><h2>시작하기</h2><span>최대 {MAX_PARTICIPANTS}명</span></div>
+        {turnstileSiteKey && <TurnstileWidget siteKey={turnstileSiteKey} nonce={turnstileNonce} onToken={setTurnstileToken} />}
         <button className="primary-button create-button" onClick={createRoom} disabled={busy}>{busy ? '방 만드는 중…' : '새 방 만들기'}<Icon name="arrow" /></button>
         <div className="divider"><span>초대받으셨나요?</span></div>
         <form onSubmit={join}><label htmlFor="room-input">방 코드 또는 초대 링크</label><div className="input-row"><input id="room-input" type="text" inputMode="numeric" value={input} onChange={e => setInput(e.target.value)} placeholder="방 코드를 입력하세요" autoComplete="off" spellCheck={false} /><button className="join-button" type="submit" aria-label="방 참여하기"><Icon name="arrow" /></button></div></form>

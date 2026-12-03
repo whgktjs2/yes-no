@@ -1,0 +1,5 @@
+# Copy this file to worker/.dev.vars for local development only.
+# Never commit worker/.dev.vars.
+TURNSTILE_SECRET_KEY="your-local-turnstile-secret"
+RTK_API_TOKEN="your-realtimekit-api-token"
+VOICE_ADMIN_PASSWORD="use-a-long-random-password"
