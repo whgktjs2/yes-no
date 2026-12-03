@@ -306,7 +306,7 @@ export function VoiceControls({ room, connected, enabled, selfId, members, send,
 
   const remoteMembers = members.filter(member => member.id !== selfId && member.online && member.voiceJoined);
 
-  return <div className="voice-controls" aria-label="음성 대화">
+  return <div className={`voice-controls ${status === 'joined' ? 'voice-controls-joined' : ''}`} aria-label="음성 대화">
     {remoteTracks.map(({ memberId, track }) => <RemoteParticipantAudio key={`${memberId}:${track.id}`} track={track} setting={audioSettingFor(memberId)} />)}
     {!enabled ? <span className="voice-state voice-disabled"><i />음성 사용 중지</span> : status === 'joined' ? <>
       <span className="voice-state voice-connected"><i />음성 연결됨</span>

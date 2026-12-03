@@ -217,7 +217,7 @@ function App() {
         <button className="room-code" onClick={share} aria-label="방 코드와 초대 링크 복사">{formatRoom(room)}<Icon name="copy" /></button>
         <div className="toolbar"><span className={`connection-indicator ${online ? 'is-online' : ''}`}><i />{online ? `${snapshot?.members.filter(m => m.online).length || 1}/${MAX_PARTICIPANTS} 연결됨` : status === 'error' ? '접속 확인' : status === 'offline' ? '연결 끊김' : '연결 중'}</span>
           <button className={`icon-button chat-toggle ${chatOpen ? 'active' : ''}`} onClick={() => setChatOpen(open => !open)} disabled={!snapshot} aria-label={chatOpen ? '채팅 닫기' : `채팅 열기${unreadMessages ? `, 새 메시지 ${unreadMessages}개` : ''}`} title="방 채팅" aria-pressed={chatOpen}><Icon name="chat" />{unreadMessages > 0 && <span className="unread-badge">{Math.min(unreadMessages, 99)}</span>}</button>
-          <button className={`icon-button ${pushOn ? 'active' : ''}`} onClick={togglePush} disabled={!online || pushBusy} aria-label={pushOn ? '알림 끄기' : '알림 켜기'} title={pushOn ? '알림 켜짐' : '알림 켜기'} aria-pressed={pushOn}><Icon name="bell" /></button>
+          <button className={`icon-button notification-button ${pushOn ? 'active' : ''}`} onClick={togglePush} disabled={!online || pushBusy} aria-label={pushOn ? '알림 끄기' : '알림 켜기'} title={pushOn ? '알림 켜짐' : '알림 켜기'} aria-pressed={pushOn}><Icon name="bell" /></button>
           <button className="icon-button" onClick={() => setDialog('leave')} aria-label="방 나가기" title="방 나가기"><Icon name="exit" /></button>
         </div>
       </> : <span className="header-note">작은 신호, 확실한 연결.</span>}
