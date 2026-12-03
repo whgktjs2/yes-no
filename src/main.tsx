@@ -29,7 +29,10 @@ function ChatPanel({ messages, selfId, connected, enabled, send, onClose }: {
   const [text, setText] = useState('');
   const [messageMenu, setMessageMenu] = useState<string | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
-  useEffect(() => { listRef.current?.scrollTo({ top: listRef.current.scrollHeight }); }, [messages.length]);
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => listRef.current?.scrollTo({ top: listRef.current.scrollHeight, behavior: 'smooth' }));
+    return () => cancelAnimationFrame(frame);
+  }, [messages.at(-1)?.id]);
   const submit = (event: React.FormEvent) => {
     event.preventDefault();
     const value = text.trim();
@@ -39,8 +42,8 @@ function ChatPanel({ messages, selfId, connected, enabled, send, onClose }: {
   return <><button type="button" className="chat-backdrop" onClick={onClose} aria-label="채팅창 바깥을 눌러 닫기" /><aside className="chat-panel" role="dialog" aria-modal="false" aria-labelledby="chat-title">
     <header><div><h2 id="chat-title">방 채팅</h2><span>최근 메시지 50개</span></div><button className="icon-button" onClick={onClose} aria-label="채팅 닫기"><Icon name="close" /></button></header>
     <div className="chat-list" ref={listRef} aria-live="polite">
-      {messages.length ? messages.map(message => { const mine = message.memberId === selfId; const legacySafeLabel = message.senderLabel.replace(/^#\d+\s+/, ''); const senderLabel = mine && legacySafeLabel === '상대방' ? '나' : legacySafeLabel; const time = new Date(message.createdAt).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' }); return <article key={message.id} className={`chat-message ${mine ? 'mine' : ''}`}>
-        {!mine && <strong className="chat-sender">{senderLabel}</strong>}
+      {messages.length ? messages.map((message, index) => { const mine = message.memberId === selfId; const grouped = index > 0 && messages[index - 1].memberId === message.memberId; const legacySafeLabel = message.senderLabel.replace(/^#\d+\s+/, ''); const senderLabel = mine && legacySafeLabel === '상대방' ? '나' : legacySafeLabel; const time = new Date(message.createdAt).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' }); return <article key={message.id} className={`chat-message ${mine ? 'mine' : ''} ${grouped ? 'grouped' : ''}`}>
+        {!mine && !grouped && <strong className="chat-sender">{senderLabel}</strong>}
         <div className="chat-message-row">
           {mine ? <button type="button" className="chat-bubble" onClick={() => setMessageMenu(current => current === message.id ? null : message.id)} aria-expanded={messageMenu === message.id} aria-label={`내 메시지: ${message.text}. 삭제 메뉴 열기`}>{message.text}</button> : <p className="chat-bubble">{message.text}</p>}
           <time dateTime={new Date(message.createdAt).toISOString()}>{time}</time>
@@ -67,10 +70,11 @@ function StatusPanel({ member, label, connected, speaking = false, mine = false,
   const available = connected && (mine || member?.online);
   const value = available ? member?.choice : null;
   const isSpeaking = Boolean(speaking && available && member?.voiceJoined && !member.voiceMuted);
+  const voiceState = member?.voiceReconnecting ? '재연결 중' : isSpeaking ? '말하는 중' : member?.voiceJoined ? (member.voiceMuted ? '마이크 꺼짐' : '마이크 켜짐') : null;
   const text = !connected ? (mine ? '연결 끊김' : '상태 확인 중') : !member ? '상대방 기다리는 중' : !available ? '연결 끊김' : value || '선택 전';
   const displayName = member?.name || (mine ? '나' : '상대방');
   return <section className={`status-panel ${value?.toLowerCase() || 'neutral'} ${mine ? 'mine' : 'peer'}`} data-slot={member?.slot} aria-label={`${label} 상태`}>
-    <div className="panel-top"><span className="panel-identity">{mine ? <button className="panel-label name-trigger" type="button" onClick={onRename} disabled={!connected} aria-label={`${label} 이름 변경`} title="내 이름 변경">{label}</button> : <span className="panel-label">{label}</span>}{isSpeaking && <span className="speaking-indicator" role="status" aria-label={`${label} 말하는 중`} title="말하는 중"><Icon name="mic" /></span>}</span><span className="panel-actions">{available && member?.voiceJoined && <span className="voice-badge">{member.voiceMuted ? '음성 참여' : '마이크 켜짐'}</span>}{mine && <button className="edit-name" type="button" onClick={onRename} disabled={!connected} aria-label="내 이름 변경" title="내 이름 변경"><Icon name="edit" /></button>}<span className={`status-dot ${available && member ? 'on' : ''}`} aria-label={available && member ? '연결됨' : '연결 안 됨'} /></span></div>
+    <div className="panel-top"><span className="panel-identity">{mine ? <button className="panel-label name-trigger" type="button" onClick={onRename} disabled={!connected} aria-label={`${label} 이름 변경`} title="내 이름 변경">{label}</button> : <span className="panel-label">{label}</span>}{isSpeaking && <span className="speaking-indicator" role="status" aria-label={`${label} 말하는 중`} title="말하는 중"><Icon name="mic" /></span>}</span><span className="panel-actions">{available && voiceState && <span className={`voice-badge ${isSpeaking ? 'speaking' : ''} ${member?.voiceReconnecting ? 'reconnecting' : ''}`}>{voiceState}</span>}{mine && <button className="edit-name" type="button" onClick={onRename} disabled={!connected} aria-label="내 이름 변경" title="내 이름 변경"><Icon name="edit" /></button>}<span className={`status-dot ${available && member ? 'on' : ''}`} aria-label={available && member ? '연결됨' : '연결 안 됨'} /></span></div>
     {value ? <div className="status-center"><strong className={`status-name ${[...displayName].length > 5 ? 'long-name' : ''}`} data-testid={mine ? 'my-status' : 'peer-status'} data-choice={value}>{displayName}</strong></div> : <div className="status-value status-text" data-testid={mine ? 'my-status' : 'peer-status'}>{text}</div>}
     {children}
   </section>;
@@ -242,7 +246,7 @@ function App() {
           </div></div>
         </StatusPanel>
       </div>
-      <footer className="room-footer"><span><i className={online ? 'live-dot' : 'offline-dot'} />{online ? '서로의 지금을 실시간으로' : '연결을 확인하고 있어요. 잠시만 기다려 주세요.'}</span><VoiceControls room={room} connected={online} enabled={connection.voiceEnabled} selfId={self?.id || null} send={connection.send} onSpeakingChange={setSpeakingIds} /><button onClick={share}>초대 링크 복사 <Icon name="copy" /></button></footer>
+      <footer className="room-footer"><span><i className={online ? 'live-dot' : 'offline-dot'} />{online ? '서로의 지금을 실시간으로' : '연결을 확인하고 있어요. 잠시만 기다려 주세요.'}</span><VoiceControls room={room} connected={online} enabled={connection.voiceEnabled} selfId={self?.id || null} members={snapshot?.members || []} send={connection.send} onSpeakingChange={setSpeakingIds} /><button onClick={share}>초대 링크 복사 <Icon name="copy" /></button></footer>
       {chatOpen && <ChatPanel messages={messages} selfId={self?.id || null} connected={online} enabled={connection.chatEnabled} send={connection.send} onClose={() => setChatOpen(false)} />}
     </>}
 

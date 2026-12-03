@@ -273,7 +273,7 @@ export class Room extends DurableObject<Env> {
     if (!this.room) return;
     const sockets = this.activeSockets();
     const online = new Set(sockets.map(ws => this.attachment(ws).memberId));
-    const members = this.room.members.map(({ id, slot, choice, name, voiceJoined, voiceMuted }) => ({ id, slot, choice, name, online: online.has(id), voiceJoined: online.has(id) && !!voiceJoined, voiceMuted: !!voiceMuted }));
+    const members = this.room.members.map(({ id, slot, choice, name, voiceJoined, voiceMuted, voiceReconnecting }) => ({ id, slot, choice, name, online: online.has(id), voiceJoined: online.has(id) && !!voiceJoined, voiceMuted: !!voiceMuted, voiceReconnecting: online.has(id) && !!voiceReconnecting }));
     for (const ws of sockets) {
       const selfId = this.attachment(ws).memberId;
       if (selfId) this.send(ws, { type: 'snapshot', selfId, members, messages: this.room.messages || [], revision: this.room.revision });
@@ -352,7 +352,7 @@ export class Room extends DurableObject<Env> {
   private async forceVoiceOff(): Promise<Response> {
     if (!this.room) return json({ ok: true });
     for (const ws of this.activeSockets()) this.send(ws, { type: 'voicePolicy', enabled: false });
-    for (const member of this.room.members) { member.voiceJoined = false; member.voiceMuted = true; }
+    for (const member of this.room.members) { member.voiceJoined = false; member.voiceMuted = true; member.voiceReconnecting = false; }
     this.room.revision++;
     await this.save();
     this.ctx.waitUntil(this.voiceAllowed(true).catch(() => false));
@@ -455,6 +455,7 @@ export class Room extends DurableObject<Env> {
       delete this.room.emptySince;
       member.voiceJoined = false;
       member.voiceMuted = true;
+      member.voiceReconnecting = false;
       this.room.lastActivity = Date.now();
       reconcilePresence(this.room, new Set(this.activeSockets().map(socket => this.attachment(socket).memberId).filter((id): id is string => !!id)), Date.now());
       await this.save();
@@ -476,6 +477,7 @@ export class Room extends DurableObject<Env> {
       if (data.joined && !member.voice) return this.fail(ws, 'VOICE_UNAUTHORIZED', '음성 참여 자격을 확인할 수 없습니다.');
       member.voiceJoined = data.joined;
       member.voiceMuted = data.muted;
+      member.voiceReconnecting = data.reconnecting === true && !data.joined;
       await this.save();
       this.broadcast();
       this.ctx.waitUntil(this.syncVoicePolicy(ws).catch(() => {}));

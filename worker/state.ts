@@ -5,7 +5,7 @@ export interface Member {
   push?: { endpoint: string; keys: { auth: string; p256dh: string }; expirationTime: number | null };
   appUrl?: string;
   voice?: { id: string; token: string; expiresAt: number };
-  voiceJoined?: boolean; voiceMuted?: boolean;
+  voiceJoined?: boolean; voiceMuted?: boolean; voiceReconnecting?: boolean;
 }
 export interface RoomState { members: Member[]; messages?: ChatMessage[]; nextSlot: number; revision: number; lastActivity: number; emptySince?: number; voiceMeetingId?: string }
 export const emptyRoom = (): RoomState => { const now = Date.now(); return { members: [], messages: [], nextSlot: 1, revision: 0, lastActivity: now, emptySince: now }; };

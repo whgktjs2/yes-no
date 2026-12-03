@@ -205,6 +205,12 @@ test('room chat syncs, shows unread count and survives reconnecting', async ({ b
     await expect(page.locator('.chat-message p')).toHaveText('안녕하세요');
     await expect(page.locator('.chat-message strong')).toHaveText('상대방');
     await expect(page.getByRole('button', { name: '삭제', exact: true })).toHaveCount(0);
+    await other.page.waitForTimeout(750);
+    await other.page.getByRole('textbox', { name: '채팅 메시지' }).fill('연속 메시지');
+    await other.page.getByRole('button', { name: '메시지 보내기' }).click();
+    await expect(page.locator('.chat-message p')).toHaveText(['안녕하세요', '연속 메시지']);
+    await expect(page.locator('.chat-sender')).toHaveCount(1);
+    await expect.poll(() => page.locator('.chat-list').evaluate(element => Math.abs(element.scrollHeight - element.scrollTop - element.clientHeight) < 3)).toBe(true);
     const ownBubble = other.page.getByRole('button', { name: /내 메시지: 안녕하세요/ });
     await ownBubble.click();
     await expect(other.page.getByRole('button', { name: '삭제', exact: true })).toBeVisible();
@@ -216,7 +222,7 @@ test('room chat syncs, shows unread count and survives reconnecting', async ({ b
     await page.reload();
     await expect(page.getByTestId('my-status')).toBeVisible();
     await page.getByRole('button', { name: /채팅 열기/ }).click();
-    await expect(page.locator('.chat-message p')).toHaveText('안녕하세요');
+    await expect(page.locator('.chat-message p')).toHaveText(['안녕하세요', '연속 메시지']);
   } finally { await other.context.close(); }
 });
 
