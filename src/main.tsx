@@ -7,10 +7,9 @@ import { Admin } from './admin';
 import { currentMemberLabel, formatRoom, MAX_PARTICIPANTS, normalizeRoom, ROOM_PATTERN, type ChatMessage, type MemberView } from '../shared/protocol';
 import './styles.css';
 
-function Icon({ name }: { name: 'copy' | 'bell' | 'exit' | 'arrow' | 'close' | 'edit' | 'mic' | 'chat' | 'send' }) {
+function Icon({ name }: { name: 'copy' | 'exit' | 'arrow' | 'close' | 'edit' | 'mic' | 'chat' | 'send' }) {
   const paths = {
     copy: <><rect x="8" y="8" width="12" height="12" rx="3" /><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3" /></>,
-    bell: <><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4" /></>,
     exit: <><path d="M9 4H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h4M9 12h12m-4-4 4 4-4 4" /></>,
     arrow: <path d="M4 12h16m-6-6 6 6-6 6" />,
     close: <path d="m6 6 12 12M18 6 6 18" />,
@@ -217,7 +216,6 @@ function App() {
         <button className="room-code" onClick={share} aria-label="방 코드와 초대 링크 복사">{formatRoom(room)}<Icon name="copy" /></button>
         <div className="toolbar"><span className={`connection-indicator ${online ? 'is-online' : ''}`}><i />{online ? `${snapshot?.members.filter(m => m.online).length || 1}/${MAX_PARTICIPANTS} 연결됨` : status === 'error' ? '접속 확인' : status === 'offline' ? '연결 끊김' : '연결 중'}</span>
           <button className={`icon-button chat-toggle ${chatOpen ? 'active' : ''}`} onClick={() => setChatOpen(open => !open)} disabled={!snapshot} aria-label={chatOpen ? '채팅 닫기' : `채팅 열기${unreadMessages ? `, 새 메시지 ${unreadMessages}개` : ''}`} title="방 채팅" aria-pressed={chatOpen}><Icon name="chat" />{unreadMessages > 0 && <span className="unread-badge">{Math.min(unreadMessages, 99)}</span>}</button>
-          <button className={`icon-button notification-button ${pushOn ? 'active' : ''}`} onClick={togglePush} disabled={!online || pushBusy} aria-label={pushOn ? '알림 끄기' : '알림 켜기'} title={pushOn ? '알림 켜짐' : '알림 켜기'} aria-pressed={pushOn}><Icon name="bell" /></button>
           <button className="icon-button" onClick={() => setDialog('leave')} aria-label="방 나가기" title="방 나가기"><Icon name="exit" /></button>
         </div>
       </> : <span className="header-note">작은 신호, 확실한 연결.</span>}
