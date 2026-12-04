@@ -17,7 +17,7 @@ export function newRoomToken() { return [...crypto.getRandomValues(new Uint8Arra
 export function saveRoomToken(room: string, token: string) { const key = `yn:token:${room}`; storageSet(key, token); sessionTokens.set(key, token); }
 export const peerLabel = (snapshot: Snapshot, memberId: string) => currentMemberLabel(snapshot.members, memberId, '상대방');
 
-export function useRoom(room: string | null, notify: (text: string) => void, turnstileToken?: string) {
+export function useRoom(room: string | null, notify: (text: string) => void, securityPass?: string) {
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [status, setStatus] = useState<ConnectionStatus>('connecting');
   const [error, setError] = useState('');
@@ -48,7 +48,7 @@ export function useRoom(room: string | null, notify: (text: string) => void, tur
       const ws = new WebSocket(url);
       wsRef.current = ws;
       lastReceived = Date.now();
-      ws.onopen = () => ws.send(JSON.stringify({ type: 'hello', token: tokenFor(room), turnstileToken, visible: !document.hidden }));
+      ws.onopen = () => ws.send(JSON.stringify({ type: 'hello', token: tokenFor(room), securityPass, visible: !document.hidden }));
       ws.onmessage = event => {
         if (stopped || ws !== wsRef.current) return;
         lastReceived = Date.now();
@@ -126,7 +126,7 @@ export function useRoom(room: string | null, notify: (text: string) => void, tur
       document.removeEventListener('visibilitychange', onVisible);
       wsRef.current?.close(); wsRef.current = null;
     };
-  }, [room, attempt, turnstileToken]);
+  }, [room, attempt, securityPass]);
 
   const send = useCallback((message: unknown) => {
     if (wsRef.current?.readyState !== WebSocket.OPEN) return false;

@@ -31,6 +31,37 @@ const origins = (env: Env) => env.ALLOWED_ORIGINS.split(',').map(s => s.trim()).
 const pushEnabled = (env: Env) => !!(env.VAPID_PUBLIC_KEY && env.VAPID_PRIVATE_KEY && env.VAPID_SUBJECT);
 const voiceGate = (env: Env) => env.VOICE_GATE.get(env.VOICE_GATE.idFromName('global'));
 const turnstileEnabled = (env: Env) => !!(env.TURNSTILE_SITE_KEY && env.TURNSTILE_SECRET_KEY);
+const SECURITY_SESSION_MS = 30 * 24 * 60 * 60 * 1000;
+const securityEncoder = new TextEncoder();
+const base64Url = (bytes: Uint8Array) => {
+  let binary = '';
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+};
+const decodeBase64Url = (value: string) => {
+  const binary = atob(value.replace(/-/g, '+').replace(/_/g, '/').padEnd(Math.ceil(value.length / 4) * 4, '='));
+  return Uint8Array.from(binary, char => char.charCodeAt(0));
+};
+async function securityKey(env: Env) {
+  return crypto.subtle.importKey('raw', securityEncoder.encode(env.TURNSTILE_SECRET_KEY!), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign', 'verify']);
+}
+async function createSecurityPass(env: Env) {
+  const payload = base64Url(securityEncoder.encode(JSON.stringify({ exp: Date.now() + SECURITY_SESSION_MS })));
+  const signature = new Uint8Array(await crypto.subtle.sign('HMAC', await securityKey(env), securityEncoder.encode(payload)));
+  return { securityPass: `ts1.${payload}.${base64Url(signature)}`, expiresAt: Date.now() + SECURITY_SESSION_MS };
+}
+async function verifySecurityPass(env: Env, value: unknown) {
+  if (!turnstileEnabled(env)) return true;
+  if (typeof value !== 'string' || value.length > 1024) return false;
+  const [version, payload, signature] = value.split('.');
+  if (version !== 'ts1' || !payload || !signature) return false;
+  try {
+    const valid = await crypto.subtle.verify('HMAC', await securityKey(env), decodeBase64Url(signature), securityEncoder.encode(payload));
+    if (!valid) return false;
+    const data = JSON.parse(new TextDecoder().decode(decodeBase64Url(payload))) as { exp?: unknown };
+    return typeof data.exp === 'number' && data.exp > Date.now();
+  } catch { return false; }
+}
 async function verifyTurnstile(env: Env, token: unknown, remoteIp?: string) {
   if (!turnstileEnabled(env)) return true;
   if (typeof token !== 'string' || token.length < 20 || token.length > 2048) return false;
@@ -70,6 +101,11 @@ export default {
     let response: Response;
     if (url.pathname === '/api/config' && request.method === 'GET') {
       response = json({ pushPublicKey: pushEnabled(env) ? env.VAPID_PUBLIC_KEY : null, turnstileSiteKey: turnstileEnabled(env) ? env.TURNSTILE_SITE_KEY : null });
+    } else if (url.pathname === '/api/security-session' && request.method === 'POST') {
+      let body: { turnstileToken?: unknown } = {};
+      try { body = await request.json() as typeof body; } catch { /* Invalid body is rejected below. */ }
+      if (!await verifyTurnstile(env, body.turnstileToken, request.headers.get('CF-Connecting-IP') || undefined)) response = json({ error: '보안 확인에 실패했습니다.' }, 403);
+      else response = json(await createSecurityPass(env), 201);
     } else if (url.pathname === '/api/voice-policy' && request.method === 'GET') {
       const policy = await voiceGate(env).fetch('https://voice.internal/state');
       response = json({ enabled: policy.ok && (await policy.json() as { enabled?: boolean }).enabled === true });
@@ -97,9 +133,9 @@ export default {
         else response = await voiceGate(env).fetch('https://voice.internal/chat-state', { method: 'PUT', body: JSON.stringify(body) });
       }
     } else if (url.pathname === '/api/rooms' && request.method === 'POST') {
-      let body: { turnstileToken?: unknown; roomToken?: unknown } = {};
+      let body: { turnstileToken?: unknown; securityPass?: unknown; roomToken?: unknown } = {};
       try { body = await request.json() as typeof body; } catch { /* Optional when Turnstile is disabled. */ }
-      if (!await verifyTurnstile(env, body.turnstileToken, request.headers.get('CF-Connecting-IP') || undefined)) {
+      if (!await verifySecurityPass(env, body.securityPass) && !await verifyTurnstile(env, body.turnstileToken, request.headers.get('CF-Connecting-IP') || undefined)) {
         response = json({ error: '보안 확인을 완료해 주세요.' }, 403);
       } else if (turnstileEnabled(env) && (typeof body.roomToken !== 'string' || !/^[a-f0-9]{64}$/.test(body.roomToken))) {
         response = json({ error: '요청을 다시 시도해 주세요.' }, 400);
@@ -532,7 +568,7 @@ export class Room extends DurableObject<Env> {
       const existingMember = this.room.members.some(member => member.token === data.token);
       if (turnstileEnabled(this.env) && !existingMember) {
         const granted = (this.room.accessGrants?.[data.token] || 0) >= Date.now();
-        if (!granted && !await verifyTurnstile(this.env, data.turnstileToken, attachment.remoteIp)) {
+        if (!granted && !await verifySecurityPass(this.env, data.securityPass) && !await verifyTurnstile(this.env, data.turnstileToken, attachment.remoteIp)) {
           return this.fail(ws, 'TURNSTILE_REQUIRED', '보안 확인을 완료한 뒤 다시 참여해 주세요.', true);
         }
         if (this.room.accessGrants) delete this.room.accessGrants[data.token];
