@@ -11,6 +11,8 @@ export function Admin() {
   const [softLimitMinutes, setSoftLimitMinutes] = useState(7500);
   const [hardLimitMinutes, setHardLimitMinutes] = useState(15000);
   const [overageAllowed, setOverageAllowed] = useState(false);
+  const [usageSource, setUsageSource] = useState<'cloudflare' | 'estimated'>('estimated');
+  const [usageSyncedAt, setUsageSyncedAt] = useState<number>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
@@ -22,7 +24,7 @@ export function Admin() {
       ...(method === 'PUT' ? { body: JSON.stringify(setting) } : {}),
       cache: 'no-store',
     });
-    const data = await response.json() as { enabled?: boolean; usedMinutes?: number; limitMinutes?: number; softLimitMinutes?: number; hardLimitMinutes?: number; overageAllowed?: boolean; error?: string };
+    const data = await response.json() as { enabled?: boolean; usedMinutes?: number; limitMinutes?: number; softLimitMinutes?: number; hardLimitMinutes?: number; overageAllowed?: boolean; usageSource?: 'cloudflare' | 'estimated'; usageSyncedAt?: number; error?: string };
     if (kind === 'chat' && typeof data.enabled === 'boolean') setChatEnabled(data.enabled);
     if (kind === 'voice' && typeof data.enabled === 'boolean') setEnabled(data.enabled);
     if (typeof data.usedMinutes === 'number') setUsedMinutes(data.usedMinutes);
@@ -30,6 +32,8 @@ export function Admin() {
     if (typeof data.softLimitMinutes === 'number') setSoftLimitMinutes(data.softLimitMinutes);
     if (typeof data.hardLimitMinutes === 'number') setHardLimitMinutes(data.hardLimitMinutes);
     if (typeof data.overageAllowed === 'boolean') setOverageAllowed(data.overageAllowed);
+    if (data.usageSource === 'cloudflare' || data.usageSource === 'estimated') setUsageSource(data.usageSource);
+    if (typeof data.usageSyncedAt === 'number') setUsageSyncedAt(data.usageSyncedAt);
     if (!response.ok) throw new Error(data.error || '설정을 확인하지 못했습니다.');
     return data;
   };
@@ -74,6 +78,9 @@ export function Admin() {
       </form> : <>
         <p className="admin-state">현재 모든 방의 음성 대화: <strong>{enabled ? '켜짐' : '꺼짐'}</strong></p>
         <p className="admin-usage">이번 달 음성 사용량: <strong>{Math.floor(usedMinutes).toLocaleString()} / {limitMinutes.toLocaleString()} 참가자·분</strong></p>
+        <p>{usageSource === 'cloudflare'
+          ? `Cloudflare 공식 사용량 기준${usageSyncedAt ? ` · ${new Date(usageSyncedAt).toLocaleString('ko-KR')} 동기화` : ''}`
+          : 'Cloudflare 동기화 전 임시 추정값입니다.'}</p>
         <p className="admin-state">7,500분 초과 사용: <strong>{overageAllowed ? `${hardLimitMinutes.toLocaleString()}분까지 허용됨` : '허용 안 됨'}</strong></p>
         <p>{overageAllowed ? `이번 달에는 ${hardLimitMinutes.toLocaleString()}분까지 사용할 수 있습니다. 초과분에는 Cloudflare 사용 요금이 발생할 수 있습니다.` : `${softLimitMinutes.toLocaleString()}분에서 자동 중지됩니다. 직접 허용하면 이번 달에만 ${hardLimitMinutes.toLocaleString()}분까지 사용할 수 있습니다.`}</p>
         <button type="button" onClick={toggleOverage} disabled={busy || usedMinutes >= hardLimitMinutes}>{busy ? '변경 중…' : overageAllowed ? '초과 사용 허용 취소' : `${hardLimitMinutes.toLocaleString()}분까지 초과 사용 허용`}</button>

@@ -2,7 +2,7 @@ import { DurableObject } from 'cloudflare:workers';
 import { buildPushPayload } from '@block65/webcrypto-web-push';
 import { currentMemberLabel, MAX_PARTICIPANTS, ROOM_PATTERN, type ServerMessage } from '../shared/protocol';
 import { addChatMessage, deleteChatMessage, EMPTY_ROOM_EXPIRY_MS, emptyRoom, joinRoom, nextOfflineEviction, reconcilePresence, setChoice, setName, updateEmptySince, validPushSubscription, type RoomState, type Member } from './state';
-import { emptyVoiceUsage, recordVoiceUsage, usedVoiceMinutes, voiceLimitPolicy, type VoiceUsageState } from './voice-usage';
+import { emptyVoiceUsage, reconciledVoiceMinutes, recordVoiceUsage, usedVoiceMinutes, usageMonth, voiceLimitPolicy, type OfficialVoiceUsageSync, type VoiceUsageState } from './voice-usage';
 
 interface Env {
   ROOMS: DurableObjectNamespace<Room>;
@@ -78,7 +78,7 @@ export default {
     } else if (url.pathname === '/api/admin/voice' && ['GET', 'PUT'].includes(request.method)) {
       if (!env.VOICE_ADMIN_PASSWORD || env.VOICE_ADMIN_PASSWORD.length < 16) response = json({ error: '관리자 암호를 먼저 설정해 주세요.' }, 503);
       else if (!await adminAuthorized(request, env)) response = json({ error: '관리자 암호가 올바르지 않습니다.' }, 401);
-      else if (request.method === 'GET') response = await voiceGate(env).fetch('https://voice.internal/state');
+      else if (request.method === 'GET') response = await voiceGate(env).fetch('https://voice.internal/state?official=1');
       else {
         let body: unknown;
         try { body = await request.json(); } catch { body = null; }
@@ -131,6 +131,7 @@ export default {
 
 export class VoiceGate extends DurableObject<Env> {
   private disconnecting?: Promise<number>;
+  private officialSyncing?: Promise<OfficialVoiceUsageSync | undefined>;
   private async enabled() { return await this.ctx.storage.get<boolean>('enabled') ?? false; }
   private async rooms() { return await this.ctx.storage.get<string[]>('rooms') ?? []; }
   private limitMinutes() {
@@ -148,14 +149,62 @@ export class VoiceGate extends DurableObject<Env> {
     if (current !== stored) await this.ctx.storage.put('voiceUsage', current);
     return current;
   }
-  private async stateResponse() {
+  private async officialUsage(usage: VoiceUsageState, refresh: boolean, now = Date.now()) {
+    const stored = await this.ctx.storage.get<OfficialVoiceUsageSync>('officialVoiceUsage');
+    const current = stored?.month === usage.month ? stored : undefined;
+    if (!refresh || (current && now - current.syncedAt < 15 * 60_000)) return current;
+    const { RTK_ACCOUNT_ID: account, RTK_APP_ID: app, RTK_API_TOKEN: token } = this.env;
+    if (!account || !app || !token) return current;
+    this.officialSyncing ||= (async () => {
+      const month = usageMonth(now);
+      const startDate = `${month}-01`;
+      const endDate = new Date(now + 9 * 60 * 60 * 1000).toISOString().slice(0, 10);
+      const url = new URL(`https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(account)}/realtime/kit/${encodeURIComponent(app)}/analytics/daywise`);
+      url.searchParams.set('start_date', startDate);
+      url.searchParams.set('end_date', endDate);
+      try {
+        const response = await fetch(url, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(10_000) });
+        const result = await response.json() as { success?: boolean; data?: { session_stats?: { sessions_minutes_consumed?: number } }; errors?: unknown };
+        const minutes = result.data?.session_stats?.sessions_minutes_consumed;
+        if (!response.ok || !result.success || typeof minutes !== 'number' || !Number.isFinite(minutes) || minutes < 0) {
+          console.error('RealtimeKit usage sync failed', { status: response.status, errors: result.errors });
+          return current;
+        }
+        // Cloudflare analytics can arrive a little late. Preserve usage accumulated after the
+        // previous official snapshot so the management counter never moves backwards.
+        const effectiveMinutes = current ? Math.max(minutes, reconciledVoiceMinutes(usage, current)) : minutes;
+        const sync: OfficialVoiceUsageSync = { month, minutes: effectiveMinutes, localParticipantMs: usage.participantMs, syncedAt: now };
+        await this.ctx.storage.put('officialVoiceUsage', sync);
+        return sync;
+      } catch (error) {
+        console.error('RealtimeKit usage sync failed', error);
+        return current;
+      }
+    })().finally(() => { this.officialSyncing = undefined; });
+    return this.officialSyncing;
+  }
+
+  private async stateResponse(refreshOfficial = false) {
     const usage = await this.usage();
-    const usedMinutes = usedVoiceMinutes(usage);
+    const official = await this.officialUsage(usage, refreshOfficial);
+    const usedMinutes = reconciledVoiceMinutes(usage, official);
+    const estimatedMinutes = usedVoiceMinutes(usage);
     const softLimitMinutes = this.limitMinutes();
     const hardLimitMinutes = this.extendedLimitMinutes();
     const overageAllowed = await this.ctx.storage.get<string>('overageMonth') === usage.month;
     const { limitMinutes, limitReached } = voiceLimitPolicy(usedMinutes, softLimitMinutes, hardLimitMinutes, overageAllowed);
-    return { enabled: await this.enabled() && !limitReached, usedMinutes, limitMinutes, softLimitMinutes, hardLimitMinutes, overageAllowed, limitReached };
+    return {
+      enabled: await this.enabled() && !limitReached,
+      usedMinutes,
+      estimatedMinutes,
+      usageSource: official ? 'cloudflare' : 'estimated',
+      usageSyncedAt: official?.syncedAt,
+      limitMinutes,
+      softLimitMinutes,
+      hardLimitMinutes,
+      overageAllowed,
+      limitReached,
+    };
   }
 
   private async disconnectRooms(): Promise<number> {
@@ -186,7 +235,8 @@ export class VoiceGate extends DurableObject<Env> {
   }
 
   async fetch(request: Request): Promise<Response> {
-    const path = new URL(request.url).pathname;
+    const url = new URL(request.url);
+    const path = url.pathname;
     if (path === '/chat-state' && request.method === 'GET') return json({ enabled: await this.ctx.storage.get<boolean>('chatEnabled') ?? true });
     if (path === '/chat-state' && request.method === 'PUT') {
       const { enabled } = await request.json() as { enabled?: boolean };
@@ -194,7 +244,7 @@ export class VoiceGate extends DurableObject<Env> {
       await this.ctx.storage.put('chatEnabled', enabled);
       return json({ enabled });
     }
-    if (path === '/state' && request.method === 'GET') return json(await this.stateResponse());
+    if (path === '/state' && request.method === 'GET') return json(await this.stateResponse(url.searchParams.get('official') === '1'));
     if (path === '/register' && request.method === 'POST') {
       const { code, participants } = await request.json() as { code?: string; participants?: number };
       if (!code || !ROOM_PATTERN.test(code)) return json({ error: 'INVALID_ROOM' }, 400);
@@ -218,7 +268,7 @@ export class VoiceGate extends DurableObject<Env> {
       const { enabled, allowOverage } = await request.json() as { enabled?: boolean; allowOverage?: boolean };
       if (typeof allowOverage === 'boolean') {
         const usage = await this.usage();
-        const usedMinutes = usedVoiceMinutes(usage);
+        const usedMinutes = reconciledVoiceMinutes(usage, await this.officialUsage(usage, false));
         if (allowOverage) {
           const hardLimitMinutes = this.extendedLimitMinutes();
           if (usedMinutes >= hardLimitMinutes) return json({ ...await this.stateResponse(), error: '15,000분의 최대 음성 사용 한도에 도달했습니다.' }, 409);
@@ -268,6 +318,11 @@ export class Room extends DurableObject<Env> {
   private attachment(ws: WebSocket): Attachment { return ws.deserializeAttachment() as Attachment; }
   private activeSockets() {
     return this.ctx.getWebSockets().filter(ws => ws.readyState === 1 && this.attachment(ws).lastSeen > Date.now() - HEARTBEAT_TIMEOUT);
+  }
+  private activeVoiceParticipantCount() {
+    if (!this.room) return 0;
+    const activeMemberIds = new Set(this.activeSockets().map(ws => this.attachment(ws).memberId).filter((id): id is string => !!id));
+    return this.room.members.filter(member => activeMemberIds.has(member.id) && member.voiceJoined).length;
   }
   private send(ws: WebSocket, message: ServerMessage) {
     try { ws.send(JSON.stringify(message)); } catch { /* Closed sockets are cleaned by the alarm. */ }
@@ -361,7 +416,7 @@ export class Room extends DurableObject<Env> {
 
   private async voiceAllowed(register = false) {
     const response = await voiceGate(this.env).fetch(`https://voice.internal${register ? '/register' : '/state'}`, register
-      ? { method: 'POST', body: JSON.stringify({ code: this.ctx.id.name, participants: this.room?.members.filter(member => member.voiceJoined).length || 0 }) } : undefined);
+      ? { method: 'POST', body: JSON.stringify({ code: this.ctx.id.name, participants: this.activeVoiceParticipantCount() }) } : undefined);
     if (!response.ok) throw new Error('VOICE_POLICY_UNAVAILABLE');
     const data = await response.json() as { enabled: boolean };
     return data.enabled;
@@ -586,6 +641,7 @@ export class Room extends DurableObject<Env> {
       await this.save();
       ws.close(1000, 'LEFT');
       this.broadcast();
+      if (this.room.voiceMeetingId) this.ctx.waitUntil(this.voiceAllowed(true).catch(() => false));
       await this.schedule();
     }
   }
@@ -622,6 +678,7 @@ export class Room extends DurableObject<Env> {
       this.room.lastActivity = Date.now();
       if (!await this.refreshPresence()) await this.save();
       if (updateEmptySince(this.room, this.activeSockets().some(socket => !!this.attachment(socket).memberId), Date.now())) await this.save();
+      if (this.room.voiceMeetingId) this.ctx.waitUntil(this.voiceAllowed(true).catch(() => false));
     }
     this.broadcast();
     await this.schedule();
@@ -642,6 +699,7 @@ export class Room extends DurableObject<Env> {
     const changed = await this.refreshPresence();
     if (expiredSocket && this.room && !changed) await this.save();
     if (expiredSocket || changed) this.broadcast();
+    if ((expiredSocket || changed) && this.room?.voiceMeetingId) this.ctx.waitUntil(this.voiceAllowed(true).catch(() => false));
     const hasActiveMembers = this.activeSockets().some(ws => !!this.attachment(ws).memberId);
     if (this.room && updateEmptySince(this.room, hasActiveMembers, Date.now())) await this.save();
     if (!hasActiveMembers && this.room?.emptySince !== undefined && Date.now() - this.room.emptySince >= EMPTY_ROOM_EXPIRY_MS) {
