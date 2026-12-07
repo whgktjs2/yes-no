@@ -6,6 +6,9 @@ import { currentMemberLabel, type MemberView } from '../shared/protocol';
 type Meeting = Awaited<ReturnType<typeof RealtimeKitClient.init>>;
 type AudioSetting = { volume: number; muted: boolean };
 type RemoteTrack = { memberId: string; track: MediaStreamTrack };
+type MicrophoneMediaSession = Omit<MediaSession, 'setActionHandler'> & {
+  setActionHandler(action: 'togglemicrophone', handler: (() => void) | null): void;
+};
 
 const defaultAudioSetting: AudioSetting = { volume: 1, muted: false };
 
@@ -303,6 +306,25 @@ export function VoiceControls({ room, connected, enabled, selfId, members, send,
       setError('마이크를 사용할 수 없습니다. 브라우저 권한과 이어폰 연결을 확인해 주세요.');
     }
   };
+
+  useEffect(() => {
+    if (!('mediaSession' in navigator) || status !== 'joined') return;
+    const mediaSession = navigator.mediaSession as unknown as MicrophoneMediaSession;
+
+    try {
+      mediaSession.setActionHandler('togglemicrophone', () => { void toggleMic(); });
+    } catch {
+      return;
+    }
+
+    if (typeof mediaSession.setMicrophoneActive === 'function') {
+      void mediaSession.setMicrophoneActive(!muted).catch(() => {});
+    }
+
+    return () => {
+      try { mediaSession.setActionHandler('togglemicrophone', null); } catch { /* unsupported browser */ }
+    };
+  }, [status, muted]);
 
   const remoteMembers = members.filter(member => member.id !== selfId && member.online && member.voiceJoined);
 
