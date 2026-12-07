@@ -125,6 +125,16 @@ export function VoiceControls({ room, connected, enabled, selfId, members, send,
 
   useEffect(() => {
     if (!meeting) return;
+    const onAudioUpdate = ({ audioEnabled }: { audioEnabled: boolean }) => {
+      setMuted(!audioEnabled);
+      send({ type: 'voice', joined: true, muted: !audioEnabled, reconnecting: false });
+    };
+    meeting.self.on('audioUpdate', onAudioUpdate);
+    return () => { meeting.self.off('audioUpdate', onAudioUpdate); };
+  }, [meeting, send]);
+
+  useEffect(() => {
+    if (!meeting) return;
     const context = new AudioContext();
     remoteAudioContextRef.current = context;
     let sources: MediaStreamAudioSourceNode[] = [];
@@ -288,18 +298,34 @@ export function VoiceControls({ room, connected, enabled, selfId, members, send,
   const toggleMic = async () => {
     const client = meetingRef.current;
     if (!client) return;
+    const nextMicActive = !client.self.audioEnabled;
+    const mediaSession = 'mediaSession' in navigator
+      ? navigator.mediaSession as unknown as MicrophoneMediaSession
+      : null;
+
+    // Safari requires microphone activation while the screen/headset action
+    // still has user activation. Do this before awaiting the RTC client.
+    if (typeof mediaSession?.setMicrophoneActive === 'function') {
+      void mediaSession.setMicrophoneActive(nextMicActive).catch(() => {});
+    }
     try {
-      if (muted && !audioContextRef.current) {
+      if (nextMicActive && !audioContextRef.current) {
         audioContextRef.current = new AudioContext();
         void audioContextRef.current.resume().catch(() => {});
       }
-      if (muted) await client.self.enableAudio();
+      if (nextMicActive) await client.self.enableAudio();
       else await client.self.disableAudio();
       setMuted(!client.self.audioEnabled);
       send({ type: 'voice', joined: true, muted: !client.self.audioEnabled, reconnecting: false });
+      if (typeof mediaSession?.setMicrophoneActive === 'function') {
+        void mediaSession.setMicrophoneActive(client.self.audioEnabled).catch(() => {});
+      }
       setError('');
     } catch {
-      if (muted && audioContextRef.current) {
+      if (typeof mediaSession?.setMicrophoneActive === 'function') {
+        void mediaSession.setMicrophoneActive(!nextMicActive).catch(() => {});
+      }
+      if (nextMicActive && audioContextRef.current) {
         void audioContextRef.current.close();
         audioContextRef.current = null;
       }
@@ -317,13 +343,17 @@ export function VoiceControls({ room, connected, enabled, selfId, members, send,
       return;
     }
 
-    if (typeof mediaSession.setMicrophoneActive === 'function') {
-      void mediaSession.setMicrophoneActive(!muted).catch(() => {});
-    }
-
     return () => {
       try { mediaSession.setActionHandler('togglemicrophone', null); } catch { /* unsupported browser */ }
     };
+  }, [status]);
+
+  useEffect(() => {
+    if (!('mediaSession' in navigator) || status !== 'joined') return;
+    const mediaSession = navigator.mediaSession as unknown as MicrophoneMediaSession;
+    if (typeof mediaSession.setMicrophoneActive === 'function') {
+      void mediaSession.setMicrophoneActive(!muted).catch(() => {});
+    }
   }, [status, muted]);
 
   const remoteMembers = members.filter(member => member.id !== selfId && member.online && member.voiceJoined);
