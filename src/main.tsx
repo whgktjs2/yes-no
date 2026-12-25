@@ -300,13 +300,15 @@ function App() {
     </div> : error || !API_URL ? <div className="connection-card"><span className="eyebrow">잠시 확인해 주세요</span><h1>{error || '연결 설정이 필요합니다.'}</h1><p>{!API_URL ? 'README의 안내에 따라 서버 주소를 설정해 주세요.' : '방 코드와 연결 상태를 확인한 뒤 다시 시도해 주세요.'}</p><div className="dialog-actions"><button className="secondary-button" onClick={leave}>시작 화면으로</button><button className="primary-button" onClick={connection.retry}>다시 연결</button></div></div> : <>
       <div className="people-grid" data-density={peers.length < 2 ? 'wide' : peers.length < 6 ? 'normal' : 'compact'}>
         {peers.map(member => <StatusPanel key={member.id} member={member} label={peerLabel(snapshot!, member.id)} connected={online} speaking={speakingIds.has(member.id)} onAction={member.voiceJoined ? () => setVolumeTarget(member.id) : undefined} />)}
-        <StatusPanel member={self} label={self?.name || '나'} mine connected={online} speaking={!!self && speakingIds.has(self.id)}
-          onAction={() => { setNameInput(self?.name || ''); setDialog('name'); }} />
-      </div>
-      <div className="answer-picker" aria-label="내 상태"><div className="choice-buttons">
+        <div className="self-card">
+          <StatusPanel member={self} label={self?.name || '나'} mine connected={online} speaking={!!self && speakingIds.has(self.id)}
+            onAction={() => { setNameInput(self?.name || ''); setDialog('name'); }} />
+          <div className="answer-picker" role="group" aria-label="내 상태"><div className="choice-buttons">
             <button className="choice no-choice" onClick={() => connection.choose('NO')} disabled={!online || !!pending} aria-pressed={self?.choice === 'NO'}>NO</button>
             <button className="choice yes-choice" onClick={() => connection.choose('YES')} disabled={!online || !!pending} aria-pressed={self?.choice === 'YES'}>YES</button>
           </div></div>
+        </div>
+      </div>
       <footer className="call-dock"><VoiceControls volumeTarget={volumeTarget} closeTarget={() => setVolumeTarget(null)} room={room} connected={online} enabled={connection.voiceEnabled} selfId={self?.id || null} members={snapshot?.members || []} send={connection.send} onSpeakingChange={setSpeakingIds} /></footer>
       {chatOpen && <ChatPanel messages={messages} selfId={self?.id || null} connected={online} enabled={connection.chatEnabled} send={connection.send} onClose={() => setChatOpen(false)} />}
     </>}

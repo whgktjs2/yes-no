@@ -44,7 +44,19 @@
 .card-signal { height: 16px; color: #595d56; }
 .card-signal svg { width: 16px; height: 16px; }
 .in-room .toast-stack { top: 72px; bottom: auto; pointer-events: none; }
-.answer-picker { display: grid; place-items: center; padding: 8px; }
+.self-card {
+  display: grid;
+  grid-template-rows: 1fr auto;
+  min-width: 0;
+  border: 1px solid #dddeda;
+  border-radius: 20px;
+  background: white;
+}
+.self-card:has(.talking) { border-color: #454840; }
+.self-card .person-card { border: 0; background: transparent; padding-bottom: 0; }
+.people-grid:has(.self-card) { grid-auto-rows: minmax(176px, 1fr); }
+.answer-picker { display: grid; place-items: center; padding: 2px 4px 6px; }
+.answer-picker .choice { min-width: 0; padding: 4px 10px; min-height: 34px; font-size: 12px; }
 .answer-picker .choice { color: #30342d; background: white; }
 .answer-picker .yes-choice[aria-pressed=true] { background: #dcefda; color: #275329; }
 .answer-picker .no-choice[aria-pressed=true] { background: #f8dedc; color: #92322d; }
