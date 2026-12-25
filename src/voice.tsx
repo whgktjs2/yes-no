@@ -38,7 +38,7 @@ function RemoteParticipantAudio({ track, setting }: { track: MediaStreamTrack; s
   return <audio ref={ref} className="remote-participant-audio" autoPlay playsInline />;
 }
 
-function VoiceIcon({ name }: { name: 'mic' | 'micOff' | 'leave' | 'headset' }) {
+export function VoiceIcon({ name }: { name: 'mic' | 'micOff' | 'leave' | 'headset' }) {
   const paths = {
     mic: <><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M9 21h6" /></>,
     micOff: <><path d="m4 4 16 16M9.2 5.2A3 3 0 0 1 15 6v5c0 .5-.1 1-.3 1.4M6 11a6 6 0 0 0 10.5 4M12 18v3M9 21h6" /></>,
@@ -48,7 +48,8 @@ function VoiceIcon({ name }: { name: 'mic' | 'micOff' | 'leave' | 'headset' }) {
   return <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">{paths[name]}</svg>;
 }
 
-export function VoiceControls({ room, connected, enabled, selfId, members, send, onSpeakingChange }: {
+export function VoiceControls({ volumeTarget, closeTarget, room, connected, enabled, selfId, members, send, onSpeakingChange }: {
+  volumeTarget: string | null; closeTarget: () => void;
   room: string; connected: boolean; enabled: boolean; selfId: string | null; members: MemberView[];
   send: (message: unknown) => boolean; onSpeakingChange: (ids: Set<string>) => void;
 }) {
@@ -105,6 +106,7 @@ export function VoiceControls({ room, connected, enabled, selfId, members, send,
     recoveringRef.current = false;
     setReconnecting(false);
     setMixerOpen(false);
+    closeTarget();
     remoteSpeakers.current.clear();
     localSpeaking.current = false;
     onSpeakingChange(new Set());
@@ -295,10 +297,16 @@ export function VoiceControls({ room, connected, enabled, selfId, members, send,
     };
   }, [meeting, connected, enabled, room]);
 
-  const toggleMic = async () => {
+  const [holdMode, setHoldMode] = useState(false);
+  const desired = useRef(false);
+  const busyMic = useRef(false);
+  const setMic = async (active: boolean) => {
+    desired.current = active;
+    if (busyMic.current) return;
     const client = meetingRef.current;
     if (!client) return;
-    const nextMicActive = !client.self.audioEnabled;
+    busyMic.current = true;
+    const nextMicActive = active;
     const mediaSession = 'mediaSession' in navigator
       ? navigator.mediaSession as unknown as MicrophoneMediaSession
       : null;
@@ -315,6 +323,7 @@ export function VoiceControls({ room, connected, enabled, selfId, members, send,
       }
       if (nextMicActive) await client.self.enableAudio();
       else await client.self.disableAudio();
+      if (meetingRef.current !== client) return;
       setMuted(!client.self.audioEnabled);
       send({ type: 'voice', joined: true, muted: !client.self.audioEnabled, reconnecting: false });
       if (typeof mediaSession?.setMicrophoneActive === 'function') {
@@ -329,16 +338,43 @@ export function VoiceControls({ room, connected, enabled, selfId, members, send,
         void audioContextRef.current.close();
         audioContextRef.current = null;
       }
+      if (!nextMicActive && client === meetingRef.current && client.self.audioEnabled) leave(true);
       setError('마이크를 사용할 수 없습니다. 브라우저 권한과 이어폰 연결을 확인해 주세요.');
+    } finally {
+      busyMic.current = false;
+      if (client === meetingRef.current && desired.current !== nextMicActive) void setMic(desired.current);
     }
   };
 
+  useEffect(() => {
+    if (!holdMode || status !== 'joined') return;
+    const release = () => { if (desired.current) void setMic(false); };
+    const hide = () => { if (document.hidden) release(); };
+    const keyDown = (e: KeyboardEvent) => {
+      if (e.code !== 'Space' || e.repeat || document.querySelector('[role="dialog"]') ||
+          (e.target instanceof Element && e.target.closest('input,textarea,button,select,[contenteditable=true]'))) return;
+      e.preventDefault();
+      void setMic(true);
+    };
+    const keyUp = (e: KeyboardEvent) => { if (e.code === 'Space') release(); };
+    window.addEventListener('blur', release);
+    window.addEventListener('keydown', keyDown);
+    window.addEventListener('keyup', keyUp);
+    document.addEventListener('visibilitychange', hide);
+    return () => {
+      window.removeEventListener('blur', release);
+      window.removeEventListener('keydown', keyDown);
+      window.removeEventListener('keyup', keyUp);
+      document.removeEventListener('visibilitychange', hide);
+      release();
+    };
+  }, [holdMode, status]);
   useEffect(() => {
     if (!('mediaSession' in navigator) || status !== 'joined') return;
     const mediaSession = navigator.mediaSession as unknown as MicrophoneMediaSession;
 
     try {
-      mediaSession.setActionHandler('togglemicrophone', () => { void toggleMic(); });
+      mediaSession.setActionHandler('togglemicrophone', holdMode ? null : () => { void setMic(!meetingRef.current?.self.audioEnabled); });
     } catch {
       return;
     }
@@ -346,7 +382,7 @@ export function VoiceControls({ room, connected, enabled, selfId, members, send,
     return () => {
       try { mediaSession.setActionHandler('togglemicrophone', null); } catch { /* unsupported browser */ }
     };
-  }, [status]);
+  }, [status, holdMode]);
 
   useEffect(() => {
     if (!('mediaSession' in navigator) || status !== 'joined') return;
@@ -356,16 +392,23 @@ export function VoiceControls({ room, connected, enabled, selfId, members, send,
     }
   }, [status, muted]);
 
-  const remoteMembers = members.filter(member => member.id !== selfId && member.online && member.voiceJoined);
+  const remoteMembers = members.filter(member => member.id !== selfId && member.online && member.voiceJoined && (!volumeTarget || member.id === volumeTarget));
 
   return <div className={`voice-controls ${status === 'joined' ? 'voice-controls-joined' : ''}`} aria-label="음성 대화">
     {remoteTracks.map(({ memberId, track }) => <RemoteParticipantAudio key={`${memberId}:${track.id}`} track={track} setting={audioSettingFor(memberId)} />)}
     {!enabled ? <span className="voice-state voice-disabled"><i />음성 사용 중지</span> : status === 'joined' ? <>
       <span className="voice-state voice-connected"><i />음성 연결됨</span>
-      <button className={`voice-button mic-button ${muted ? '' : 'mic-active'}`} type="button" onClick={toggleMic} aria-pressed={!muted}>
-        <VoiceIcon name={muted ? 'mic' : 'micOff'} /><span>{muted ? '마이크 켜기' : '마이크 끄기'}</span>
+      <div className="mode-switch">{[false,true].map(hold => <button type="button" key={String(hold)} aria-pressed={holdMode === hold} onClick={() => { if (hold !== holdMode) { void setMic(false); setHoldMode(hold); } }}>{hold ? '누르고 말하기' : '계속 말하기'}</button>)}</div>
+      <button className={`voice-button mic-button ${muted ? '' : 'mic-active'}`} type="button" onClick={() => { if (!holdMode) void setMic(!meetingRef.current?.self.audioEnabled); }}
+        onPointerDown={e => { if (holdMode && e.isPrimary && e.button === 0) { e.currentTarget.setPointerCapture(e.pointerId); void setMic(true); } }}
+        onPointerMove={e => { if (holdMode && desired.current && !e.currentTarget.contains(document.elementFromPoint(e.clientX,e.clientY))) void setMic(false); }}
+        onLostPointerCapture={() => { if (holdMode && desired.current) void setMic(false); }}
+        onKeyDown={e => { if (holdMode && [' ', 'Enter'].includes(e.key)) { e.preventDefault(); if (!e.repeat) void setMic(true); } }}
+        onKeyUp={e => { if (holdMode && [' ', 'Enter'].includes(e.key)) void setMic(false); }}
+        onBlur={() => { if (holdMode && desired.current) void setMic(false); }} aria-pressed={!muted}>
+        <VoiceIcon name={muted ? 'micOff' : 'mic'} /><span>{holdMode ? (muted ? '눌러서 말하기' : '송신 중') : muted ? '마이크 켜기' : '마이크 끄기'}</span>
       </button>
-      <button className="voice-button leave-voice" type="button" onClick={() => leave(true)}>
+      <button aria-label="음성 나가기" title="음성 나가기" className="voice-button leave-voice" type="button" onClick={() => leave(true)}>
         <VoiceIcon name="leave" /><span>나가기</span>
       </button>
       <button className="voice-button mixer-button" type="button" onClick={() => setMixerOpen(open => !open)} aria-expanded={mixerOpen}>
@@ -374,8 +417,8 @@ export function VoiceControls({ room, connected, enabled, selfId, members, send,
     </> : <button className="voice-button join-voice" type="button" onClick={() => void join(false)} disabled={!connected || status === 'joining'}>
       <VoiceIcon name="headset" /><span>{status === 'joining' ? (reconnecting ? '재연결 중…' : '연결 중…') : status === 'error' ? '음성 다시 연결' : '음성 참여'}</span>
     </button>}
-    {mixerOpen && status === 'joined' && <section className="voice-mixer" aria-label="사용자별 음량 설정">
-      <header><div><strong>개별 음량</strong><small>이 기기에만 적용됩니다.</small></div><button type="button" onClick={() => setMixerOpen(false)} aria-label="개별 음량 설정 닫기">×</button></header>
+    {(volumeTarget || (mixerOpen && status === 'joined')) && <section className="voice-mixer" aria-label="사용자별 음량 설정">
+      <header><div><strong>개별 음량</strong><small>이 기기에만 적용됩니다.</small></div><button type="button" onClick={() => { closeTarget(); setMixerOpen(false); }} aria-label="개별 음량 설정 닫기">×</button></header>
       {remoteMembers.length ? <div className="voice-mixer-list">{remoteMembers.map(member => {
         const setting = audioSettingFor(member.id);
         const label = currentMemberLabel(members, member.id, '상대방');

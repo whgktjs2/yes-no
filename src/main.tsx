@@ -2,10 +2,11 @@ import { StrictMode, useCallback, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { API_URL, newRoomToken, peerLabel, saveRoomToken, storageGet, storageRemove, storageSet, useRoom } from './connection';
 import { emptyPeerOrder, nextDemotionAt, reconcilePeerOrder } from './peer-order';
-import { VoiceControls } from './voice';
+import { VoiceControls, VoiceIcon } from './voice';
 import { Admin } from './admin';
 import { currentMemberLabel, formatRoom, MAX_PARTICIPANTS, normalizeRoom, ROOM_PATTERN, type ChatMessage, type MemberView } from '../shared/protocol';
 import './styles.css';
+import './room.css';
 
 function Icon({ name }: { name: 'copy' | 'exit' | 'arrow' | 'close' | 'edit' | 'mic' | 'chat' | 'send' }) {
   const paths = {
@@ -95,23 +96,29 @@ function TurnstileWidget({ siteKey, nonce, onToken }: { siteKey: string; nonce: 
   return <div className="turnstile-wrap"><div ref={host} /></div>;
 }
 
-function StatusPanel({ member, label, connected, speaking = false, mine = false, onRename, children }: {
-  member?: MemberView; label: string; connected: boolean; speaking?: boolean; mine?: boolean; onRename?: () => void; children?: React.ReactNode;
+function StatusPanel({ member, label, connected, speaking, mine, onAction }: {
+  member?: MemberView; label: string; connected: boolean; speaking?: boolean; mine?: boolean; onAction?: () => void;
 }) {
-  const available = connected && (mine || member?.online);
-  const value = available ? member?.choice : null;
-  const isSpeaking = Boolean(speaking && available && member?.voiceJoined && !member.voiceMuted);
-  const voiceState = member?.voiceReconnecting ? '재연결 중' : isSpeaking ? '말하는 중' : member?.voiceJoined ? (member.voiceMuted ? '마이크 꺼짐' : '마이크 켜짐') : null;
-  const text = !connected ? (mine ? '연결 끊김' : '상태 확인 중') : !member ? '상대방 기다리는 중' : !available ? '연결 끊김' : value || '선택 전';
-  const displayName = member?.name || (mine ? '나' : '상대방');
-  return <section className={`status-panel ${value?.toLowerCase() || 'neutral'} ${mine ? 'mine' : 'peer'}`} data-slot={member?.slot} aria-label={`${label} 상태`}>
-    <div className="panel-top"><span className="panel-identity">{mine ? <button className="panel-label name-trigger" type="button" onClick={onRename} disabled={!connected} aria-label={`${label} 이름 변경`} title="내 이름 변경">{label}</button> : <span className="panel-label">{label}</span>}{isSpeaking && <span className="speaking-indicator" role="status" aria-label={`${label} 말하는 중`} title="말하는 중"><Icon name="mic" /></span>}</span><span className="panel-actions">{available && voiceState && <span className={`voice-badge ${isSpeaking ? 'speaking' : ''} ${member?.voiceReconnecting ? 'reconnecting' : ''}`}>{voiceState}</span>}{mine && <button className="edit-name" type="button" onClick={onRename} disabled={!connected} aria-label="내 이름 변경" title="내 이름 변경"><Icon name="edit" /></button>}<span className={`status-dot ${available && member ? 'on' : ''}`} aria-label={available && member ? '연결됨' : '연결 안 됨'} /></span></div>
-    {value ? <div className="status-center"><strong className={`status-name ${[...displayName].length > 5 ? 'long-name' : ''}`} data-testid={mine ? 'my-status' : 'peer-status'} data-choice={value}>{displayName}</strong></div> : <div className="status-value status-text" data-testid={mine ? 'my-status' : 'peer-status'}>{text}</div>}
-    {children}
-  </section>;
+  const online = connected && member?.online;
+  const active = online && speaking && member?.voiceJoined && !member.voiceMuted;
+  const choice = online && member?.choice || '—';
+  const mic = member?.voiceMuted ? '마이크 꺼짐' : '마이크 켜짐';
+  return <button type="button" className={`person-card ${mine ? 'mine' : 'peer'} ${active ? 'talking' : ''}`} data-slot={member?.slot}
+    onClick={onAction} disabled={!online || !onAction} aria-label={`${label} · ${mine ? '내 이름 변경' : '개별 음량'} · ${choice}`}>
+    {mine && label !== '나' && <small className="self-marker">나</small>}
+    <b className={`answer-chip answer-${choice}`} data-testid={mine ? 'my-status' : 'peer-status'} data-choice={choice}
+      aria-label={online && choice === '—' ? '미선택' : undefined}>{online ? choice : '연결 끊김'}</b>
+    <span className="avatar-disc" style={{backgroundColor: ['#ede6dc','#e9e5f1','#e2ebee','#f3e6dc'][(member?.slot ?? 0)%4]}}>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21v-2a8 8 0 0 1 16 0v2z"/></svg>
+    </span>
+    <strong className="participant-name">{label}</strong>
+    <small className="card-signal">{!online ? '연결 끊김' : member?.voiceReconnecting ? '재연결 중' : active ? <span aria-label="말하는 중">▂▅▇▃</span> : member?.voiceJoined ? <VoiceIcon name={member.voiceMuted ? 'micOff' : 'mic'} /> : null}
+    {online && member?.voiceJoined && <span className="sr-only">{mic}</span>}</small>
+  </button>;
 }
 
 function App() {
+  const [volumeTarget, setVolumeTarget] = useState<string | null>(null);
   const initialRoom = useRef(readRoom());
   const [room, setRoom] = useState<string | null>(null);
   const [input, setInput] = useState(initialRoom.current || '');
@@ -289,20 +296,18 @@ function App() {
         {formError && <p className="form-error" role="alert">{formError}</p>}
         <p className="card-footnote">가입 없이, 링크 하나로 연결돼요.</p>
       </div>
-      <div className="lobby-foot"><span>내 상태는 오른쪽 · 상대방은 왼쪽</span><span>whgktjs</span></div>
+      <div className="lobby-foot"><span>YES / NO</span><span>whgktjs</span></div>
     </div> : error || !API_URL ? <div className="connection-card"><span className="eyebrow">잠시 확인해 주세요</span><h1>{error || '연결 설정이 필요합니다.'}</h1><p>{!API_URL ? 'README의 안내에 따라 서버 주소를 설정해 주세요.' : '방 코드와 연결 상태를 확인한 뒤 다시 시도해 주세요.'}</p><div className="dialog-actions"><button className="secondary-button" onClick={leave}>시작 화면으로</button><button className="primary-button" onClick={connection.retry}>다시 연결</button></div></div> : <>
-      <div className="board" aria-busy={!snapshot}>
-        <div className={`peers ${peers.length > 2 ? 'many-peers' : peers.length > 1 ? 'two-peers' : ''}`} aria-label="상대방 영역">
-          {peers.length ? peers.map(member => <StatusPanel key={member.id} member={member} label={peerLabel(snapshot!, member.id)} connected={online} speaking={speakingIds.has(member.id)} />) : <StatusPanel label="상대방" connected={online} />}
-        </div>
-        <StatusPanel member={self} label={self ? currentMemberLabel(snapshot!.members, self.id, '나') : '나'} connected={online} speaking={!!self && speakingIds.has(self.id)} mine onRename={() => { setNameInput(self?.name || ''); setDialog('name'); }}>
-          <div className="my-controls"><p>{pending ? '전달하는 중…' : online ? '나의 상태를 선택하세요' : '다시 연결되면 선택할 수 있어요'}</p><div className="choice-buttons">
+      <div className="people-grid" data-density={peers.length < 2 ? 'wide' : peers.length < 6 ? 'normal' : 'compact'}>
+        {peers.map(member => <StatusPanel key={member.id} member={member} label={peerLabel(snapshot!, member.id)} connected={online} speaking={speakingIds.has(member.id)} onAction={member.voiceJoined ? () => setVolumeTarget(member.id) : undefined} />)}
+        <StatusPanel member={self} label={self?.name || '나'} mine connected={online} speaking={!!self && speakingIds.has(self.id)}
+          onAction={() => { setNameInput(self?.name || ''); setDialog('name'); }} />
+      </div>
+      <div className="answer-picker" aria-label="내 상태"><div className="choice-buttons">
             <button className="choice no-choice" onClick={() => connection.choose('NO')} disabled={!online || !!pending} aria-pressed={self?.choice === 'NO'}>NO</button>
             <button className="choice yes-choice" onClick={() => connection.choose('YES')} disabled={!online || !!pending} aria-pressed={self?.choice === 'YES'}>YES</button>
           </div></div>
-        </StatusPanel>
-      </div>
-      <footer className="room-footer"><span><i className={online ? 'live-dot' : 'offline-dot'} />{online ? '서로의 지금을 실시간으로' : '연결을 확인하고 있어요. 잠시만 기다려 주세요.'}</span><VoiceControls room={room} connected={online} enabled={connection.voiceEnabled} selfId={self?.id || null} members={snapshot?.members || []} send={connection.send} onSpeakingChange={setSpeakingIds} /><button onClick={share}>초대 링크 복사 <Icon name="copy" /></button></footer>
+      <footer className="call-dock"><VoiceControls volumeTarget={volumeTarget} closeTarget={() => setVolumeTarget(null)} room={room} connected={online} enabled={connection.voiceEnabled} selfId={self?.id || null} members={snapshot?.members || []} send={connection.send} onSpeakingChange={setSpeakingIds} /></footer>
       {chatOpen && <ChatPanel messages={messages} selfId={self?.id || null} connected={online} enabled={connection.chatEnabled} send={connection.send} onClose={() => setChatOpen(false)} />}
     </>}
 

@@ -22,29 +22,29 @@ test('choices, optional names and disconnections stay in sync across four device
   try {
     await expect(page.getByTestId('peer-status')).toHaveCount(2);
     await expect(page.locator('.connection-indicator')).toContainText('3/15');
-    await expect(page.locator('.mine .panel-label')).toHaveText('나');
+    await expect(page.locator('.mine .participant-name')).toHaveText('나');
     await page.getByRole('button', { name: 'YES', exact: true }).click();
     await expect(second.page.getByTestId('peer-status').first()).toHaveAttribute('data-choice', 'YES');
     await second.page.getByRole('button', { name: 'NO', exact: true }).click();
     await expect(page.getByTestId('peer-status').first()).toHaveAttribute('data-choice', 'NO');
 
-    await second.page.locator('.edit-name').click();
+    await second.page.locator('.person-card.mine').click();
     await second.page.locator('#display-name').fill('민지');
     await second.page.locator('.dialog-actions .primary-button').click();
-    await expect(second.page.locator('.mine .panel-label')).toHaveText('민지');
-    await expect(page.locator('.peer .panel-label').first()).toHaveText('민지');
-    await expect(second.page.locator('.mine .status-name')).toHaveText('민지');
-    await expect(page.locator('.peer .status-name').first()).toHaveText('민지');
-    await second.page.locator('.mine .name-trigger').click();
+    await expect(second.page.locator('.mine .participant-name')).toHaveText('민지');
+    await expect(page.locator('.peer .participant-name').first()).toHaveText('민지');
+    await expect(second.page.locator('.mine .participant-name')).toHaveText('민지');
+    await expect(page.locator('.peer .participant-name').first()).toHaveText('민지');
+    await second.page.locator('.person-card.mine').click();
     await expect(second.page.locator('#display-name')).toHaveValue('민지');
     await second.page.locator('.dialog-close').click();
     await expect(page.locator('.peers-title')).toHaveCount(0);
     await third.page.getByRole('button', { name: 'YES', exact: true }).click();
     await expect(peer(3).getByTestId('peer-status')).toHaveAttribute('data-choice', 'YES');
-    await expect(page.locator('.toast-stack')).toContainText('YES');
+    await expect(page.locator('.toast-stack')).toContainText('상태가 변경되었습니다');
 
     await second.page.reload();
-    await expect(second.page.locator('.mine .panel-label')).toHaveText('민지');
+    await expect(second.page.locator('.mine .participant-name')).toHaveText('민지');
     await expect(second.page.getByTestId('my-status')).toHaveAttribute('data-choice', 'NO');
     await page.screenshot({ path: 'test-results/room-desktop.png', fullPage: true });
     await third.page.screenshot({ path: 'test-results/room-ipad-portrait.png', fullPage: true });
@@ -53,23 +53,23 @@ test('choices, optional names and disconnections stay in sync across four device
 
     const fourth = await participant(browser, url); contexts.push(fourth.context);
     await expect(page.getByTestId('peer-status')).toHaveCount(3);
-    await expect(page.locator('.peers')).toHaveClass(/many-peers/);
-    await expect(peer(4).locator('.panel-label')).toHaveText('상대방');
+    await expect(page.locator('.people-grid')).toHaveAttribute('data-density', 'normal');
+    await expect(peer(4).locator('.participant-name')).toHaveText('상대방');
     await expect(page.locator('.connection-indicator')).toContainText('4/15');
     await second.context.setOffline(true);
     await expect(peer(2).getByTestId('peer-status')).toHaveText('연결 끊김');
     await second.context.setOffline(false);
     await expect(peer(2).getByTestId('peer-status')).toHaveAttribute('data-choice', 'NO');
 
-    await second.page.locator('.edit-name').click();
+    await second.page.locator('.person-card.mine').click();
     await second.page.locator('#display-name').fill('');
     await second.page.locator('.dialog-actions .primary-button').click();
-    await expect(second.page.locator('.mine .panel-label')).toHaveText('나');
-    await expect(peer(2).locator('.panel-label')).toHaveText('상대방');
+    await expect(second.page.locator('.mine .participant-name')).toHaveText('나');
+    await expect(peer(2).locator('.participant-name')).toHaveText('상대방');
     await second.page.locator('.toolbar .icon-button').last().click();
     await second.page.locator('.dialog-actions .primary-button').click();
     await expect(page.locator('.connection-indicator')).toContainText('3/15');
-    await expect(page.locator('.peer .panel-label')).toHaveText(['상대방', '상대방']);
+    await expect(page.locator('.peer .participant-name')).toHaveText(['상대방', '상대방']);
     expect(errors).toEqual([]);
   } finally { await Promise.all(contexts.map(c => c.close())); }
 });
@@ -123,7 +123,7 @@ test('concurrent joins stop at fifteen and the peer list scrolls', async ({ page
   expect(results.filter(result => result === 'ROOM_FULL')).toHaveLength(1);
   await expect(page.locator('.connection-indicator')).toContainText('15/15');
   await expect(page.getByTestId('peer-status')).toHaveCount(14);
-  await expect(page.locator('.peers')).toHaveCSS('overflow-y', 'auto');
+  await expect(page.locator('.people-grid')).toHaveCSS('overflow-y', 'auto');
   await page.evaluate(() => (window as unknown as { testSockets: WebSocket[] }).testSockets.forEach(ws => ws.close()));
 });
 
@@ -168,6 +168,7 @@ test('unknown rooms, invitation validation and small screens', async ({ page }) 
   await page.goto('/#room=0000000000000000');
   await expect(page.locator('.lobby-content')).toBeVisible();
   await page.goto('/#room=0000');
+  await page.locator('.join-button').click();
   await expect(page.locator('.connection-card')).toBeVisible();
 });
 
@@ -232,15 +233,15 @@ test('a sixteen-character name fits inside the status panel on a phone screen', 
   await page.locator('.create-button').click();
   await expect(page.getByTestId('my-status')).toBeVisible();
   const name = '가'.repeat(16);
-  await page.locator('.mine .name-trigger').click();
+  await page.locator('.person-card.mine').click();
   await page.locator('#display-name').fill(name);
   await page.locator('.dialog-actions .primary-button').click();
   await page.getByRole('button', { name: 'YES', exact: true }).click();
-  await expect(page.locator('.mine .status-name')).toHaveText(name);
+  await expect(page.locator('.mine .participant-name')).toHaveText(name);
   const fits = await page.locator('.mine').evaluate(panel => {
-    const nameBounds = panel.querySelector('.status-name')!.getBoundingClientRect();
+    const nameBounds = panel.querySelector('.participant-name')!.getBoundingClientRect();
     const panelBounds = panel.getBoundingClientRect();
-    const controlsBounds = panel.querySelector('.my-controls')!.getBoundingClientRect();
+    const controlsBounds = document.querySelector('.answer-picker')!.getBoundingClientRect();
     return nameBounds.left >= panelBounds.left && nameBounds.right <= panelBounds.right &&
       nameBounds.top >= panelBounds.top && nameBounds.bottom < controlsBounds.top;
   });
