@@ -9,7 +9,7 @@ export function Admin() {
   const [usedMinutes, setUsedMinutes] = useState(0);
   const [limitMinutes, setLimitMinutes] = useState(7500);
   const [softLimitMinutes, setSoftLimitMinutes] = useState(7500);
-  const [hardLimitMinutes, setHardLimitMinutes] = useState(15000);
+  const [hardLimitMinutes, setHardLimitMinutes] = useState(30000);
   const [overageAllowed, setOverageAllowed] = useState(false);
   const [usageSource, setUsageSource] = useState<'cloudflare' | 'estimated'>('estimated');
   const [usageSyncedAt, setUsageSyncedAt] = useState<number>();

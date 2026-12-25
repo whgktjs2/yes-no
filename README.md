@@ -59,7 +59,7 @@ YES / NO는 최대 15명이 같은 방에 접속해 각자의 상태를 `YES` �
 음성 사용량은 `참여자 수 × 참여 시간`으로 계산됩니다. 예를 들어 3명이 10분간 참여하면 30 참여자-분입니다.
 
 - 기본 중지 기준: 월 7,500 참여자-분
-- 관리자가 초과 사용을 승인한 달의 최대 기준: 월 15,000 참여자-분
+- 관리자가 초과 사용을 승인한 달의 최대 기준: 월 30,000 참여자-분
 - 월 사용량은 한국 시간 기준으로 새 달에 초기화됩니다.
 
 Cloudflare의 무료 제공량과 초과 요금은 변경될 수 있으므로 실제 운영 전 [Cloudflare Realtime 가격 안내](https://developers.cloudflare.com/realtime/)를 확인하세요.
@@ -84,7 +84,7 @@ https://whgktjs2.github.io/yes-no/#admin
 - 전체 음성 기능 켜기·끄기
 - 진행 중인 음성 연결 즉시 종료
 - 월 음성 사용량 확인
-- 7,500분 초과 후 해당 월에 한해 15,000분까지 사용 승인 또는 취소
+- 7,500분 초과 후 해당 월에 한해 30,000분까지 사용 승인 또는 취소
 - 전체 채팅 잠금·해제
 
 관리자 암호는 `VOICE_ADMIN_PASSWORD` Worker Secret으로 저장하며 최소 16자를 사용해야 합니다. 저장소, 프런트엔드 코드, `wrangler.jsonc`에 암호를 넣으면 안 됩니다.
@@ -176,7 +176,7 @@ npm run dev
 - `ALLOWED_ORIGINS`: API 접속을 허용할 웹 출처. 운영 환경은 `https://whgktjs2.github.io`만 허용합니다.
 - `TURNSTILE_SITE_KEY`: 브라우저에서 사용하는 공개 Turnstile 사이트 키입니다.
 - `VOICE_MONTHLY_LIMIT_MINUTES`: 기본 음성 중지 기준. 현재 `7500`입니다.
-- `VOICE_MONTHLY_EXTENDED_LIMIT_MINUTES`: 관리자 승인 후 최대 기준. 현재 `15000`입니다.
+- `VOICE_MONTHLY_EXTENDED_LIMIT_MINUTES`: 관리자 승인 후 최대 기준. 현재 `30000`입니다.
 - `VITE_API_URL`: 배포된 Worker 주소입니다.
 - `VITE_BASE_PATH`: GitHub Pages 저장소 경로이며 현재 `/yes-no/`입니다.
 

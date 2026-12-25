@@ -34,8 +34,9 @@ test('official Cloudflare usage replaces history and keeps only usage after sync
   assert.equal(reconciledVoiceMinutes(usage, official), 75);
 });
 
-test('voice stops at 7,500 minutes unless the owner allows use up to 15,000 minutes', () => {
-  assert.deepEqual(voiceLimitPolicy(7_500, 7_500, 15_000, false), { limitMinutes: 7_500, limitReached: true });
-  assert.deepEqual(voiceLimitPolicy(7_500, 7_500, 15_000, true), { limitMinutes: 15_000, limitReached: false });
-  assert.deepEqual(voiceLimitPolicy(15_000, 7_500, 15_000, true), { limitMinutes: 15_000, limitReached: true });
+test('voice stops at 7,500 minutes unless the owner allows use up to 30,000 minutes', () => {
+  assert.deepEqual(voiceLimitPolicy(7_500, 7_500, 30_000, false), { limitMinutes: 7_500, limitReached: true });
+  assert.deepEqual(voiceLimitPolicy(7_500, 7_500, 30_000, true), { limitMinutes: 30_000, limitReached: false });
+  assert.deepEqual(voiceLimitPolicy(30_000, 7_500, 30_000, true), { limitMinutes: 30_000, limitReached: true });
+  assert.deepEqual(voiceLimitPolicy(29_999, 7_500, 30_000, true), { limitMinutes: 30_000, limitReached: false });
 });

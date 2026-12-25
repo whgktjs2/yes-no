@@ -25,7 +25,7 @@ interface Attachment { memberId?: string; lastSeen: number; visible: boolean; la
 const HEARTBEAT_TIMEOUT = 25_000;
 const CHECK_INTERVAL = 5_000;
 const DEFAULT_VOICE_MONTHLY_LIMIT_MINUTES = 7_500;
-const DEFAULT_VOICE_MONTHLY_EXTENDED_LIMIT_MINUTES = 15_000;
+const DEFAULT_VOICE_MONTHLY_EXTENDED_LIMIT_MINUTES = 30_000;
 const json = (data: unknown, status = 200) => Response.json(data, { status });
 const origins = (env: Env) => env.ALLOWED_ORIGINS.split(',').map(s => s.trim()).filter(Boolean);
 const pushEnabled = (env: Env) => !!(env.VAPID_PUBLIC_KEY && env.VAPID_PRIVATE_KEY && env.VAPID_SUBJECT);
@@ -307,7 +307,7 @@ export class VoiceGate extends DurableObject<Env> {
         const usedMinutes = reconciledVoiceMinutes(usage, await this.officialUsage(usage, false));
         if (allowOverage) {
           const hardLimitMinutes = this.extendedLimitMinutes();
-          if (usedMinutes >= hardLimitMinutes) return json({ ...await this.stateResponse(), error: '15,000분의 최대 음성 사용 한도에 도달했습니다.' }, 409);
+          if (usedMinutes >= hardLimitMinutes) return json({ ...await this.stateResponse(), error: '30,000분의 최대 음성 사용 한도에 도달했습니다.' }, 409);
           await this.ctx.storage.put('overageMonth', usage.month);
           await this.ctx.storage.put('enabled', true);
           return json(await this.stateResponse());
@@ -323,7 +323,7 @@ export class VoiceGate extends DurableObject<Env> {
       if (typeof enabled !== 'boolean') return json({ error: 'INVALID_STATE' }, 400);
       if (enabled) {
         const state = await this.stateResponse();
-        if (state.limitReached) return json({ ...state, error: state.overageAllowed ? '15,000분의 최대 음성 사용 한도에 도달했습니다.' : '7,500분을 초과하려면 관리자 화면에서 초과 사용을 허용해 주세요.' }, 409);
+        if (state.limitReached) return json({ ...state, error: state.overageAllowed ? '30,000분의 최대 음성 사용 한도에 도달했습니다.' : '7,500분을 초과하려면 관리자 화면에서 초과 사용을 허용해 주세요.' }, 409);
         if (!await this.enabled() && (await this.rooms()).length && await this.disconnectRooms())
           return json({ error: '진행 중인 음성을 모두 종료하지 못했습니다. 잠시 후 다시 시도해 주세요.', enabled: false }, 502);
         await this.ctx.storage.put('enabled', true);
