@@ -370,7 +370,7 @@ export function VoiceControls({ room, connected, enabled, selfId, send, onSpeaki
   return <div className={`voice-controls ${status === 'joined' ? 'voice-controls-joined' : ''}`} aria-label="음성 대화">
     {remoteTracks.map(({ memberId, track }) => <RemoteParticipantAudio key={`${memberId}:${track.id}`} track={track} />)}
     {!enabled ? <span className="voice-state voice-disabled"><i />음성 사용 중지</span> : status === 'joined' ? <>
-      <div className="mode-switch">{[false,true].map(hold => <button type="button" key={String(hold)} aria-label={hold ? '누르고 말하기' : '계속 말하기'} title={hold ? '누르고 말하기' : '계속 말하기'} aria-pressed={holdMode === hold} onClick={() => { if (hold !== holdMode) { void setMic(false); setHoldMode(hold); } }}>{hold ? 'PTT' : '계속'}</button>)}</div>
+      <div className="mode-switch">{[false,true].map(hold => <button type="button" key={String(hold)} aria-label={hold ? 'Hold · 누르고 말하기' : 'Always · 계속 말하기'} title={hold ? '누르고 말하기' : '계속 말하기'} aria-pressed={holdMode === hold} onClick={() => { if (hold !== holdMode) { void setMic(false); setHoldMode(hold); } }}>{hold ? 'Hold' : 'Always'}</button>)}</div>
       <button className={`voice-button mic-button ${muted ? '' : 'mic-active'}`} type="button" onClick={() => { if (!holdMode) void setMic(!meetingRef.current?.self.audioEnabled); }}
         onPointerDown={e => { if (holdMode && e.isPrimary && e.button === 0) { e.currentTarget.setPointerCapture(e.pointerId); void setMic(true); } }}
         onPointerMove={e => { if (holdMode && desired.current && !e.currentTarget.contains(document.elementFromPoint(e.clientX,e.clientY))) void setMic(false); }}
