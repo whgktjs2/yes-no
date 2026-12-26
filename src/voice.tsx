@@ -64,6 +64,7 @@ export function VoiceControls({ volumeTarget, closeTarget, room, connected, enab
   const [remoteTracks, setRemoteTracks] = useState<RemoteTrack[]>([]);
   const meetingRef = useRef<Meeting | null>(null);
 
+  const audioContextRef = useRef<AudioContext | null>(null);
   const remoteAudioContextRef = useRef<AudioContext | null>(null);
   const generation = useRef(0);
   const connectingRef = useRef(false);
@@ -138,7 +139,6 @@ export function VoiceControls({ volumeTarget, closeTarget, room, connected, enab
 
   useEffect(() => {
     if (!meeting) return;
-    if (!window.AudioContext) return;
     const context = new AudioContext();
     remoteAudioContextRef.current = context;
     let sources: MediaStreamAudioSourceNode[] = [];
@@ -196,8 +196,8 @@ export function VoiceControls({ volumeTarget, closeTarget, room, connected, enab
       if (localSpeaking.current) { localSpeaking.current = false; updateSpeaking(); }
       return;
     }
-    const context = remoteAudioContextRef.current;
-    if (!context) return;
+    const context = audioContextRef.current || new AudioContext();
+    audioContextRef.current = context;
     const source = context.createMediaStreamSource(new MediaStream([meeting.self.audioTrack]));
     const analyser = context.createAnalyser();
     analyser.fftSize = 512;
@@ -219,10 +219,11 @@ export function VoiceControls({ volumeTarget, closeTarget, room, connected, enab
       stopped = true;
       cancelAnimationFrame(frame);
       source.disconnect();
-
+      void context.close();
+      if (audioContextRef.current === context) audioContextRef.current = null;
       if (localSpeaking.current) { localSpeaking.current = false; updateSpeaking(); }
     };
-  }, [meeting, muted, selfId, onSpeakingChange, meeting?.self.audioTrack]);
+  }, [meeting, muted, selfId, onSpeakingChange]);
 
   const join = async (automatic = false) => {
     if (!connected || !enabled || connectingRef.current) return;
@@ -308,21 +309,38 @@ export function VoiceControls({ volumeTarget, closeTarget, room, connected, enab
     if (!client) return;
     busyMic.current = true;
     const nextMicActive = active;
+    const mediaSession = 'mediaSession' in navigator
+      ? navigator.mediaSession as unknown as MicrophoneMediaSession
+      : null;
+
+    // Safari requires microphone activation while the screen/headset action
+    // still has user activation. Do this before awaiting the RTC client.
+    if (typeof mediaSession?.setMicrophoneActive === 'function') {
+      void mediaSession.setMicrophoneActive(nextMicActive).catch(() => {});
+    }
     try {
-      const context = remoteAudioContextRef.current;
-      if (active && context) void context.resume().catch(() => {});
+      if (nextMicActive && !audioContextRef.current) {
+        audioContextRef.current = new AudioContext();
+        void audioContextRef.current.resume().catch(() => {});
+      }
       if (nextMicActive) await client.self.enableAudio();
       else await client.self.disableAudio();
-      if (meetingRef.current !== client) return;
+      if (client !== meetingRef.current) return;
       setMuted(!client.self.audioEnabled);
       send({ type: 'voice', joined: true, muted: !client.self.audioEnabled, reconnecting: false });
-      if (nextMicActive && (!client.self.audioEnabled || client.self.audioTrack?.readyState === 'ended')) {
-        throw new Error('Microphone unavailable');
+      if (typeof mediaSession?.setMicrophoneActive === 'function') {
+        void mediaSession.setMicrophoneActive(client.self.audioEnabled).catch(() => {});
       }
       setError('');
     } catch {
       if (client !== meetingRef.current) return;
-      if (!nextMicActive && client === meetingRef.current && client.self.audioEnabled) leave(true);
+      if (typeof mediaSession?.setMicrophoneActive === 'function') {
+        void mediaSession.setMicrophoneActive(!nextMicActive).catch(() => {});
+      }
+      if (nextMicActive && audioContextRef.current) {
+        void audioContextRef.current.close();
+        audioContextRef.current = null;
+      }
       setError('마이크를 사용할 수 없습니다. 브라우저 권한과 이어폰 연결을 확인해 주세요.');
     } finally {
       busyMic.current = false;
