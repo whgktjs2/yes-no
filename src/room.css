@@ -15,6 +15,9 @@
 .name-form .share-input { min-width: 0; font-size: 16px; padding: 10px 12px; }
 .name-form .primary-button { padding: 10px 18px; font-size: 15px; }
 
+.chat-panel .chat-bubble,
+.chat-form textarea::placeholder { font-size: 13px; }
+
 .people-grid {
   --columns: 3;
   display: grid;
