@@ -1,4 +1,4 @@
-import { StrictMode, useCallback, useEffect, useRef, useState } from 'react';
+import { StrictMode, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { API_URL, newRoomToken, peerLabel, saveRoomToken, storageGet, storageRemove, storageSet, useRoom } from './connection';
 import { emptyPeerOrder, nextDemotionAt, reconcilePeerOrder } from './peer-order';
@@ -30,13 +30,32 @@ function ChatPanel({ messages, selfId, connected, enabled, send, onClose }: {
   const [messageMenu, setMessageMenu] = useState<string | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  const followLatest = useRef(true);
+  const previousLast = useRef<string | undefined>(undefined);
+  const [newChat, setNewChat] = useState(false);
+  const scrollToLatest = () => {
+    followLatest.current = true;
+    setNewChat(false);
+    const list = listRef.current;
+    if (list) list.scrollTop = list.scrollHeight;
+  };
   const keepInputFocus = (event: React.MouseEvent<HTMLButtonElement>) => {
     if (document.activeElement === inputRef.current) event.preventDefault();
   };
+  useLayoutEffect(() => {
+    const last = messages.at(-1);
+    const added = last && last.id !== previousLast.current && messages.some(m => m.id === previousLast.current);
+    previousLast.current = last?.id;
+    if (followLatest.current || (added && last.memberId === selfId)) scrollToLatest();
+    else if (added) setNewChat(true);
+  }, [messages, selfId]);
   useEffect(() => {
-    const frame = requestAnimationFrame(() => listRef.current?.scrollTo({ top: listRef.current.scrollHeight, behavior: 'smooth' }));
-    return () => cancelAnimationFrame(frame);
-  }, [messages.at(-1)?.id]);
+    const observer = new ResizeObserver(() => {
+      if (followLatest.current) scrollToLatest();
+    });
+    observer.observe(listRef.current!);
+    return () => observer.disconnect();
+  }, []);
   const submit = (event: React.FormEvent) => {
     event.preventDefault();
     const value = text.trim();
@@ -48,7 +67,12 @@ function ChatPanel({ messages, selfId, connected, enabled, send, onClose }: {
   };
   return <><button type="button" className="chat-backdrop" onClick={onClose} aria-label="채팅창 바깥을 눌러 닫기" /><aside className="chat-panel" role="dialog" aria-modal="false" aria-labelledby="chat-title">
     <header><div><h2 id="chat-title">방 채팅</h2><span>최근 메시지 50개</span></div><button className="icon-button" onClick={onClose} aria-label="채팅 닫기"><Icon name="close" /></button></header>
-    <div className="chat-list" ref={listRef} aria-live="polite">
+    <div className="chat-list" ref={listRef} aria-live="polite" onScroll={event => {
+      const list = event.currentTarget;
+      followLatest.current = list.scrollHeight - list.scrollTop - list.clientHeight <= 24;
+      if (followLatest.current) setNewChat(false);
+    }}>
+      <div className="chat-history">
       {messages.length ? messages.map((message, index) => { const mine = message.memberId === selfId; const grouped = index > 0 && messages[index - 1].memberId === message.memberId; const legacySafeLabel = message.senderLabel.replace(/^#\d+\s+/, ''); const senderLabel = mine && legacySafeLabel === '상대방' ? '나' : legacySafeLabel; const time = new Date(message.createdAt).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' }); return <article key={message.id} className={`chat-message ${mine ? 'mine' : ''} ${grouped ? 'grouped' : ''}`}>
         {!mine && !grouped && <strong className="chat-sender">{senderLabel}</strong>}
         <div className="chat-message-row">
@@ -57,7 +81,9 @@ function ChatPanel({ messages, selfId, connected, enabled, send, onClose }: {
           {mine && messageMenu === message.id && <div className="chat-message-menu"><button type="button" onClick={() => { if (send({ type: 'deleteChat', messageId: message.id })) setMessageMenu(null); }} disabled={!connected}>삭제</button></div>}
         </div>
       </article> }) : <p className="chat-empty">아직 메시지가 없습니다.<br />먼저 짧은 인사를 보내 보세요.</p>}
+      </div>
     </div>
+    {newChat && <button className="latest-chat" type="button" onClick={scrollToLatest}>새 메시지 ↓</button>}
     {!enabled && <p className="chat-locked" role="status">관리자가 전체 채팅을 잠갔습니다.</p>}
     <form className="chat-form" onSubmit={submit}><textarea ref={inputRef} value={text} onChange={event => setText(event.target.value)} onKeyDown={event => { if (!event.nativeEvent.isComposing && event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }} maxLength={200} rows={2} placeholder={!enabled ? '현재 채팅이 잠겨 있습니다' : connected ? '메시지를 입력하세요' : '연결을 확인하고 있어요'} disabled={!connected || !enabled} aria-label="채팅 메시지" /><button type="submit" onPointerDown={keepInputFocus} onMouseDown={keepInputFocus} disabled={!connected || !enabled || !text.trim()} aria-label="메시지 보내기"><Icon name="send" /></button><small>{[...text].length}/200</small></form>
   </aside></>;

@@ -2,6 +2,13 @@
   .chat-form textarea { font-size: 16px; }
 }
 
+.chat-history { display: flex; flex-direction: column; justify-content: flex-end; min-height: 100%; }
+.chat-history > .chat-message { flex: none; align-self: flex-start; }
+.chat-history > .mine { align-self: flex-end; }
+.chat-history > .chat-message:last-child { margin-bottom: 0; }
+.chat-history .chat-empty { margin: auto; }
+.latest-chat { align-self: center; margin: 0 0 6px; padding: 8px 16px; border: 0; border-radius: 20px; background: #242622; color: white; }
+
 .people-grid {
   --columns: 3;
   display: grid;
