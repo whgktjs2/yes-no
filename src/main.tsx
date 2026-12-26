@@ -103,8 +103,9 @@ function StatusPanel({ member, label, connected, speaking, mine, onAction }: {
   const active = online && speaking && member?.voiceJoined && !member.voiceMuted;
   const choice = online && member?.choice || '—';
   const mic = member?.voiceMuted ? '마이크 꺼짐' : '마이크 켜짐';
-  return <button type="button" className={`person-card ${mine ? 'mine' : 'peer'} ${active ? 'talking' : ''}`} data-slot={member?.slot}
-    onClick={onAction} disabled={!online || !onAction} aria-label={`${label} · ${mine ? '내 이름 변경' : '개별 음량'} · ${choice}`}>
+  const Card = mine ? 'button' : 'div';
+  return <Card className={`person-card ${mine ? 'mine' : 'peer'} ${active ? 'talking' : ''}`} data-slot={member?.slot}
+    onClick={onAction} disabled={mine ? !online : undefined} aria-label={mine ? `${label} · 내 이름 변경 · ${choice}` : undefined}>
     {mine && label !== '나' && <small className="self-marker">나</small>}
     <b className={`answer-chip answer-${choice}`} data-testid={mine ? 'my-status' : 'peer-status'} data-choice={choice}
       aria-label={online && choice === '—' ? '미선택' : undefined}>{online ? choice : '연결 끊김'}</b>
@@ -114,11 +115,10 @@ function StatusPanel({ member, label, connected, speaking, mine, onAction }: {
     <strong className="participant-name">{label}</strong>
     <small className="card-signal">{!online ? '연결 끊김' : member?.voiceReconnecting ? '재연결 중' : member?.voiceJoined ? <VoiceIcon name={active ? 'speaking' : member.voiceMuted ? 'micOff' : 'mic'} /> : null}
     {online && member?.voiceJoined && <span className="sr-only">{active ? '말하는 중' : mic}</span>}</small>
-  </button>;
+  </Card>;
 }
 
 function App() {
-  const [volumeTarget, setVolumeTarget] = useState<string | null>(null);
   const initialRoom = useRef(readRoom());
   const [room, setRoom] = useState<string | null>(null);
   const [input, setInput] = useState(initialRoom.current || '');
@@ -299,7 +299,7 @@ function App() {
       <div className="lobby-foot"><span>YES / NO</span><span>whgktjs</span></div>
     </div> : error || !API_URL ? <div className="connection-card"><span className="eyebrow">잠시 확인해 주세요</span><h1>{error || '연결 설정이 필요합니다.'}</h1><p>{!API_URL ? 'README의 안내에 따라 서버 주소를 설정해 주세요.' : '방 코드와 연결 상태를 확인한 뒤 다시 시도해 주세요.'}</p><div className="dialog-actions"><button className="secondary-button" onClick={leave}>시작 화면으로</button><button className="primary-button" onClick={connection.retry}>다시 연결</button></div></div> : <>
       <div className="people-grid" data-density={peers.length < 2 ? 'wide' : peers.length < 6 ? 'normal' : 'compact'}>
-        {peers.map(member => <StatusPanel key={member.id} member={member} label={peerLabel(snapshot!, member.id)} connected={online} speaking={speakingIds.has(member.id)} onAction={member.voiceJoined ? () => setVolumeTarget(member.id) : undefined} />)}
+        {peers.map(member => <StatusPanel key={member.id} member={member} label={peerLabel(snapshot!, member.id)} connected={online} speaking={speakingIds.has(member.id)} />)}
         <div className="self-card">
           <StatusPanel member={self} label={self?.name || '나'} mine connected={online} speaking={!!self && speakingIds.has(self.id)}
             onAction={() => { setNameInput(self?.name || ''); setDialog('name'); }} />
@@ -309,7 +309,7 @@ function App() {
           </div></div>
         </div>
       </div>
-      <footer className="call-dock"><VoiceControls volumeTarget={volumeTarget} closeTarget={() => setVolumeTarget(null)} room={room} connected={online} enabled={connection.voiceEnabled} selfId={self?.id || null} members={snapshot?.members || []} send={connection.send} onSpeakingChange={setSpeakingIds} /></footer>
+      <footer className="call-dock"><VoiceControls room={room} connected={online} enabled={connection.voiceEnabled} selfId={self?.id || null} send={connection.send} onSpeakingChange={setSpeakingIds} /></footer>
       {chatOpen && <ChatPanel messages={messages} selfId={self?.id || null} connected={online} enabled={connection.chatEnabled} send={connection.send} onClose={() => setChatOpen(false)} />}
     </>}
 

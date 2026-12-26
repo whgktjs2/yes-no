@@ -1,27 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
 import RealtimeKitClient from '@cloudflare/realtimekit';
-import { API_URL, storageGet, storageSet, tokenFor } from './connection';
-import { currentMemberLabel, type MemberView } from '../shared/protocol';
+import { API_URL, tokenFor } from './connection';
 
 type Meeting = Awaited<ReturnType<typeof RealtimeKitClient.init>>;
-type AudioSetting = { volume: number; muted: boolean };
 type RemoteTrack = { memberId: string; track: MediaStreamTrack };
 type MicrophoneMediaSession = Omit<MediaSession, 'setActionHandler'> & {
   setActionHandler(action: 'togglemicrophone', handler: (() => void) | null): void;
 };
 
-const defaultAudioSetting: AudioSetting = { volume: 1, muted: false };
-
-function loadAudioSettings(room: string): Record<string, AudioSetting> {
-  try {
-    const parsed = JSON.parse(storageGet(`yn:voice-mix:${room}`) || '{}') as Record<string, Partial<AudioSetting>>;
-    return Object.fromEntries(Object.entries(parsed).map(([id, setting]) => [id, {
-      volume: Math.min(1, Math.max(0, Number(setting.volume ?? 1))), muted: setting.muted === true,
-    }]));
-  } catch { return {}; }
-}
-
-function RemoteParticipantAudio({ track, setting }: { track: MediaStreamTrack; setting: AudioSetting }) {
+function RemoteParticipantAudio({ track }: { track: MediaStreamTrack }) {
   const ref = useRef<HTMLAudioElement>(null);
   useEffect(() => {
     const audio = ref.current;
@@ -30,11 +17,6 @@ function RemoteParticipantAudio({ track, setting }: { track: MediaStreamTrack; s
     void audio.play().catch(() => {});
     return () => { audio.pause(); audio.srcObject = null; };
   }, [track]);
-  useEffect(() => {
-    if (!ref.current) return;
-    ref.current.volume = setting.volume;
-    ref.current.muted = setting.muted;
-  }, [setting.volume, setting.muted]);
   return <audio ref={ref} className="remote-participant-audio" autoPlay playsInline />;
 }
 
@@ -43,15 +25,14 @@ export function VoiceIcon({ name }: { name: 'mic' | 'speaking' | 'micOff' | 'lea
     speaking: <><rect x="4" y="3" width="6" height="11" rx="3" /><path d="M1 11a6 6 0 0 0 12 0M7 17v4M4 21h6M16 7q3 4 0 8M20 4q5 7 0 14" /></>,
     mic: <><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M9 21h6" /></>,
     micOff: <><path d="m4 4 16 16M9.2 5.2A3 3 0 0 1 15 6v5c0 .5-.1 1-.3 1.4M6 11a6 6 0 0 0 10.5 4M12 18v3M9 21h6" /></>,
-    leave: <><path d="M14 5h5v14h-5M10 8l-4 4 4 4M6 12h10" /></>,
+    leave: <><path d="M10 5H5v14h5M15 8l4 4-4 4M19 12H9" /></>,
     headset: <><path d="M4 13v-2a8 8 0 0 1 16 0v2M4 13h3v6H5a1 1 0 0 1-1-1v-5ZM20 13h-3v6h2a1 1 0 0 0 1-1v-5Z" /></>,
   };
   return <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">{paths[name]}</svg>;
 }
 
-export function VoiceControls({ volumeTarget, closeTarget, room, connected, enabled, selfId, members, send, onSpeakingChange }: {
-  volumeTarget: string | null; closeTarget: () => void;
-  room: string; connected: boolean; enabled: boolean; selfId: string | null; members: MemberView[];
+export function VoiceControls({ room, connected, enabled, selfId, send, onSpeakingChange }: {
+  room: string; connected: boolean; enabled: boolean; selfId: string | null;
   send: (message: unknown) => boolean; onSpeakingChange: (ids: Set<string>) => void;
 }) {
   const [meeting, setMeeting] = useState<Meeting | null>(null);
@@ -59,8 +40,6 @@ export function VoiceControls({ volumeTarget, closeTarget, room, connected, enab
   const [muted, setMuted] = useState(true);
   const [error, setError] = useState('');
   const [reconnecting, setReconnecting] = useState(false);
-  const [mixerOpen, setMixerOpen] = useState(false);
-  const [audioSettings, setAudioSettings] = useState<Record<string, AudioSetting>>(() => loadAudioSettings(room));
   const [remoteTracks, setRemoteTracks] = useState<RemoteTrack[]>([]);
   const meetingRef = useRef<Meeting | null>(null);
 
@@ -73,8 +52,6 @@ export function VoiceControls({ volumeTarget, closeTarget, room, connected, enab
   const remoteSpeakers = useRef(new Set<string>());
   const localSpeaking = useRef(false);
 
-  useEffect(() => { setAudioSettings(loadAudioSettings(room)); setMixerOpen(false); }, [room]);
-  useEffect(() => { storageSet(`yn:voice-mix:${room}`, JSON.stringify(audioSettings)); }, [room, audioSettings]);
 
   useEffect(() => {
     if (!meeting) { setRemoteTracks([]); return; }
@@ -91,11 +68,6 @@ export function VoiceControls({ volumeTarget, closeTarget, room, connected, enab
     return () => { window.clearInterval(timer); setRemoteTracks([]); };
   }, [meeting, selfId]);
 
-  const audioSettingFor = (memberId: string) => audioSettings[memberId] || defaultAudioSetting;
-  const changeAudioSetting = (memberId: string, patch: Partial<AudioSetting>) => {
-    setAudioSettings(current => ({ ...current, [memberId]: { ...(current[memberId] || defaultAudioSetting), ...patch } }));
-  };
-
   const updateSpeaking = () => {
     const ids = new Set(remoteSpeakers.current);
     if (localSpeaking.current && selfId) ids.add(selfId);
@@ -107,8 +79,6 @@ export function VoiceControls({ volumeTarget, closeTarget, room, connected, enab
     connectingRef.current = false;
     recoveringRef.current = false;
     setReconnecting(false);
-    setMixerOpen(false);
-    closeTarget();
     remoteSpeakers.current.clear();
     localSpeaking.current = false;
     onSpeakingChange(new Set());
@@ -396,12 +366,10 @@ export function VoiceControls({ volumeTarget, closeTarget, room, connected, enab
     }
   }, [status, muted]);
 
-  const remoteMembers = members.filter(member => member.id !== selfId && member.online && member.voiceJoined && (!volumeTarget || member.id === volumeTarget));
 
   return <div className={`voice-controls ${status === 'joined' ? 'voice-controls-joined' : ''}`} aria-label="음성 대화">
-    {remoteTracks.map(({ memberId, track }) => <RemoteParticipantAudio key={`${memberId}:${track.id}`} track={track} setting={audioSettingFor(memberId)} />)}
+    {remoteTracks.map(({ memberId, track }) => <RemoteParticipantAudio key={`${memberId}:${track.id}`} track={track} />)}
     {!enabled ? <span className="voice-state voice-disabled"><i />음성 사용 중지</span> : status === 'joined' ? <>
-      <span className="voice-state voice-connected"><i />음성 연결됨</span>
       <div className="mode-switch">{[false,true].map(hold => <button type="button" key={String(hold)} aria-pressed={holdMode === hold} onClick={() => { if (hold !== holdMode) { void setMic(false); setHoldMode(hold); } }}>{hold ? '누르고 말하기' : '계속 말하기'}</button>)}</div>
       <button className={`voice-button mic-button ${muted ? '' : 'mic-active'}`} type="button" onClick={() => { if (!holdMode) void setMic(!meetingRef.current?.self.audioEnabled); }}
         onPointerDown={e => { if (holdMode && e.isPrimary && e.button === 0) { e.currentTarget.setPointerCapture(e.pointerId); void setMic(true); } }}
@@ -415,24 +383,9 @@ export function VoiceControls({ volumeTarget, closeTarget, room, connected, enab
       <button aria-label="음성 나가기" title="음성 나가기" className="voice-button leave-voice" type="button" onClick={() => leave(true)}>
         <VoiceIcon name="leave" /><span>나가기</span>
       </button>
-      <button className="voice-button mixer-button" type="button" onClick={() => setMixerOpen(open => !open)} aria-expanded={mixerOpen}>
-        <VoiceIcon name="headset" /><span>개별 음량</span>
-      </button>
     </> : <button className="voice-button join-voice" type="button" onClick={() => void join(false)} disabled={!connected || status === 'joining'}>
       <VoiceIcon name="headset" /><span>{status === 'joining' ? (reconnecting ? '재연결 중…' : '연결 중…') : status === 'error' ? '음성 다시 연결' : '음성 참여'}</span>
     </button>}
-    {(volumeTarget || (mixerOpen && status === 'joined')) && <section className="voice-mixer" aria-label="사용자별 음량 설정">
-      <header><div><strong>개별 음량</strong><small>이 기기에만 적용됩니다.</small></div><button type="button" onClick={() => { closeTarget(); setMixerOpen(false); }} aria-label="개별 음량 설정 닫기">×</button></header>
-      {remoteMembers.length ? <div className="voice-mixer-list">{remoteMembers.map(member => {
-        const setting = audioSettingFor(member.id);
-        const label = currentMemberLabel(members, member.id, '상대방');
-        return <div className="voice-mixer-row" key={member.id}>
-          <span title={label}>{label}</span>
-          <label><span className="sr-only">{label} 음량</span><input type="range" min="0" max="100" step="5" value={Math.round(setting.volume * 100)} onChange={event => changeAudioSetting(member.id, { volume: Number(event.target.value) / 100 })} /><output>{Math.round(setting.volume * 100)}%</output></label>
-          <button type="button" className={setting.muted ? 'muted' : ''} onClick={() => changeAudioSetting(member.id, { muted: !setting.muted })} aria-pressed={setting.muted}>{setting.muted ? '소리 켜기' : '음소거'}</button>
-        </div>;
-      })}</div> : <p>현재 음성에 참여 중인 상대방이 없습니다.</p>}
-    </section>}
     {error && <span className="voice-error" role="alert"><strong>음성 연결 오류</strong>{error}</span>}
   </div>;
 }
