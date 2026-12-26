@@ -112,8 +112,8 @@ function StatusPanel({ member, label, connected, speaking, mine, onAction }: {
       <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21v-2a8 8 0 0 1 16 0v2z"/></svg>
     </span>
     <strong className="participant-name">{label}</strong>
-    <small className="card-signal">{!online ? '연결 끊김' : member?.voiceReconnecting ? '재연결 중' : active ? <span aria-label="말하는 중">▂▅▇▃</span> : member?.voiceJoined ? <VoiceIcon name={member.voiceMuted ? 'micOff' : 'mic'} /> : null}
-    {online && member?.voiceJoined && <span className="sr-only">{mic}</span>}</small>
+    <small className="card-signal">{!online ? '연결 끊김' : member?.voiceReconnecting ? '재연결 중' : member?.voiceJoined ? <VoiceIcon name={active ? 'speaking' : member.voiceMuted ? 'micOff' : 'mic'} /> : null}
+    {online && member?.voiceJoined && <span className="sr-only">{active ? '말하는 중' : mic}</span>}</small>
   </button>;
 }
 

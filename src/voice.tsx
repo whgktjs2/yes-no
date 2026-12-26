@@ -38,8 +38,9 @@ function RemoteParticipantAudio({ track, setting }: { track: MediaStreamTrack; s
   return <audio ref={ref} className="remote-participant-audio" autoPlay playsInline />;
 }
 
-export function VoiceIcon({ name }: { name: 'mic' | 'micOff' | 'leave' | 'headset' }) {
+export function VoiceIcon({ name }: { name: 'mic' | 'speaking' | 'micOff' | 'leave' | 'headset' }) {
   const paths = {
+    speaking: <><rect x="4" y="3" width="6" height="11" rx="3" /><path d="M1 11a6 6 0 0 0 12 0M7 17v4M4 21h6M16 7q3 4 0 8M20 4q5 7 0 14" /></>,
     mic: <><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M9 21h6" /></>,
     micOff: <><path d="m4 4 16 16M9.2 5.2A3 3 0 0 1 15 6v5c0 .5-.1 1-.3 1.4M6 11a6 6 0 0 0 10.5 4M12 18v3M9 21h6" /></>,
     leave: <><path d="M14 5h5v14h-5M10 8l-4 4 4 4M6 12h10" /></>,
