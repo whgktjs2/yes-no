@@ -157,7 +157,7 @@ function App() {
   const [input, setInput] = useState(initialRoom.current || '');
   const [busy, setBusy] = useState(false);
   const [formError, setFormError] = useState('');
-  const [toasts, setToasts] = useState<{ id: number; text: string }[]>([]);
+  const [toast, notify] = useState('');
   const [dialog, setDialog] = useState<'leave' | 'notifications' | 'share' | 'name' | null>(null);
   const [nameInput, setNameInput] = useState('');
   const [speakingIds, setSpeakingIds] = useState<Set<string>>(new Set());
@@ -170,11 +170,11 @@ function App() {
   const [chatOpen, setChatOpen] = useState(false);
   const [lastReadMessageId, setLastReadMessageId] = useState<string | null>(null);
   const initializedChat = useRef(false);
-  const notify = useCallback((text: string) => {
-    const id = Date.now() + Math.random();
-    setToasts(items => [...items.slice(-2), { id, text }]);
-    setTimeout(() => setToasts(items => items.filter(item => item.id !== id)), 4500);
-  }, []);
+  useEffect(() => {
+    if (!toast) return;
+    const timer = window.setTimeout(() => notify(''), 2000);
+    return () => window.clearTimeout(timer);
+  }, [toast]);
   const connection = useRoom(room, notify, securityPass || undefined);
   const { snapshot, status, error, pending, pushOn } = connection;
   const online = status === 'connected';
@@ -281,12 +281,12 @@ function App() {
     storageRemove('yn:lastRoom'); history.replaceState(null, '', location.pathname); setRoom(null); setDialog(null);
   }
   async function share() {
-    try { await navigator.clipboard.writeText(invitation(room!)); notify('초대 링크를 복사했습니다. 상대방에게 보내 주세요.'); }
+    try { await navigator.clipboard.writeText(invitation(room!)); notify('초대 링크 복사됨'); }
     catch { setDialog('share'); }
   }
   function saveName(event: React.FormEvent) {
     event.preventDefault();
-    if ([...nameInput.trim()].length > 16) return notify('이름은 16자 이내로 입력해 주세요.');
+    if ([...nameInput.trim()].length > 16) return notify('이름은 최대 16자');
     if (connection.send({ type: 'rename', name: nameInput.trim() })) setDialog(null);
   }
   async function togglePush() {
@@ -301,8 +301,8 @@ function App() {
       const key = Uint8Array.from(atob(pushKey.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
       const subscription = await reg.pushManager.getSubscription() || await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
       if (connection.send({ type: 'subscribe', subscription: subscription.toJSON(), appUrl: invitation(room) })) storageSet(`yn:push:${room}`, 'on');
-      else notify('연결된 뒤 알림을 다시 켜 주세요.');
-    } catch { notify('알림을 켜지 못했습니다. 브라우저의 알림 권한을 확인해 주세요.'); }
+      else notify('연결 후 다시 시도');
+    } catch { notify('알림 권한 확인 필요'); }
     finally { setPushBusy(false); }
   }
 
@@ -346,7 +346,7 @@ function App() {
       {chatOpen && <ChatPanel messages={messages} selfId={self?.id || null} connected={online} enabled={connection.chatEnabled} send={connection.send} onClose={() => setChatOpen(false)} />}
     </>}
 
-    <div className="toast-stack" role="status" aria-live="polite" aria-atomic="false">{toasts.map(t => <div className="toast" key={t.id}><span className="toast-dot" />{t.text}</div>)}</div>
+    <div className="toast-stack" role="status" aria-live="polite" aria-atomic="true">{toast && <div className="toast" key={toast}><span className="toast-dot" />{toast}</div>}</div>
     {dialog && <div className="modal-backdrop" onClick={e => { if (e.target === e.currentTarget) setDialog(null); }}>
       <div className={dialog === 'name' ? 'dialog name-dialog' : 'dialog'} role="dialog" aria-modal="true" aria-labelledby="dialog-title" onKeyDown={e => { if (e.key === 'Escape') setDialog(null); if (e.key === 'Tab') { const buttons = [...e.currentTarget.querySelectorAll<HTMLElement>('button, input')]; const first = buttons[0], last = buttons[buttons.length - 1]; if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last?.focus(); } else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first?.focus(); } } }}>
         <button className="dialog-close icon-button" autoFocus onClick={() => setDialog(null)} aria-label="닫기"><Icon name="close" /></button>

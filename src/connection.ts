@@ -15,6 +15,22 @@ export function tokenFor(room: string) {
 }
 export function newRoomToken() { return [...crypto.getRandomValues(new Uint8Array(32))].map(b => b.toString(16).padStart(2, '0')).join(''); }
 export function saveRoomToken(room: string, token: string) { const key = `yn:token:${room}`; storageSet(key, token); sessionTokens.set(key, token); }
+const notices = new Map([
+  ['요청이 올바르지 않습니다.', '잘못된 요청'],
+  ['관리자가 음성 대화를 껐습니다.', '음성 사용 중지'],
+  ['음성 참여 자격을 확인할 수 없습니다.', '음성 참여 권한 확인 필요'],
+  ['이미 사용 중인 이름입니다.', '이미 사용 중인 이름'],
+  ['이름은 16자 이내로 입력해 주세요.', '이름은 최대 16자'],
+  ['관리자가 전체 채팅을 잠갔습니다.', '채팅 잠김'],
+  ['메시지는 잠시 후 다시 보내 주세요.', '잠시 후 다시 전송해 주세요'],
+  ['메시지는 1자 이상 200자 이내로 입력해 주세요.', '메시지는 1~200자'],
+  ['자신이 보낸 메시지만 삭제할 수 있습니다.', '내 메시지만 삭제 가능'],
+  ['YES 또는 NO를 선택해 주세요.', 'YES/NO를 선택해 주세요'],
+  ['잠시 후 다시 선택해 주세요.', '잠시 후 다시 선택'],
+  ['현재 화면 안 알림을 사용할 수 있습니다.', '앱 내 알림만 가능'],
+  ['알림 등록에 실패했습니다. 다시 시도해 주세요.', '알림 등록 실패'],
+]);
+
 export const peerLabel = (snapshot: Snapshot, memberId: string) => currentMemberLabel(snapshot.members, memberId, '상대방');
 
 export function useRoom(room: string | null, notify: (text: string) => void, securityPass?: string) {
@@ -60,16 +76,16 @@ export function useRoom(room: string | null, notify: (text: string) => void, sec
         } else if (message.type === 'changed' && latest.current && !seen.has(message.eventId)) {
           seen.add(message.eventId);
           if (seen.size > 100) seen.delete(seen.values().next().value!);
-          notifyRef.current(`${peerLabel(latest.current, message.memberId)}의 상태가 변경되었습니다.`);
+          notifyRef.current(`${peerLabel(latest.current, message.memberId)} 상태 변경`);
         } else if (message.type === 'error') {
           setPending(null);
           if (message.code === 'CHAT_DISABLED') setChatEnabled(false);
           if (['ROOM_FULL', 'ROOM_NOT_FOUND', 'BAD_TOKEN', 'UNAUTHORIZED', 'TOO_MANY_CONNECTIONS', 'TURNSTILE_REQUIRED'].includes(message.code)) {
             fatal = true; setError(message.message); setStatus('error');
-          } else notifyRef.current(message.message);
+          } else notifyRef.current(notices.get(message.message) ?? message.message);
         } else if (message.type === 'subscribed') {
           setPushOn(message.enabled);
-          notifyRef.current(message.enabled ? '상대방의 변경 알림을 켰습니다.' : '시스템 알림을 껐습니다.');
+          notifyRef.current(message.enabled ? '알림 켜짐' : '알림 꺼짐');
         } else if (message.type === 'voicePolicy') {
           if (!message.enabled) lastVoiceOff = Date.now();
           setVoiceEnabled(message.enabled);

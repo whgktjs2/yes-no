@@ -41,7 +41,7 @@ test('choices, optional names and disconnections stay in sync across four device
     await expect(page.locator('.peers-title')).toHaveCount(0);
     await third.page.getByRole('button', { name: 'YES', exact: true }).click();
     await expect(peer(3).getByTestId('peer-status')).toHaveAttribute('data-choice', 'YES');
-    await expect(page.locator('.toast-stack')).toContainText('상태가 변경되었습니다');
+    await expect(page.locator('.toast-stack')).toContainText('상태 변경');
 
     await second.page.reload();
     await expect(second.page.locator('.mine .participant-name')).toHaveText('민지');
@@ -199,6 +199,25 @@ test('new room uses a four digit code that another device can enter', async ({ b
     await expect(other.page.locator('.room-code')).toContainText(code!);
     await expect(page.locator('.connection-indicator')).toContainText('2/15');
   } finally { await other.context.close(); }
+});
+
+test('repeated invite copies show one toast for two seconds from the first click', async ({ page }) => {
+  await page.goto('/');
+  await page.locator('.create-button').click();
+  await page.getByTestId('my-status').waitFor();
+  await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', { value: { writeText: async () => {} } }));
+  await page.clock.install();
+  await page.clock.pauseAt(new Date(Date.now() + 10000));
+  const copy = page.locator('.room-code');
+  await copy.evaluate(el => (el as HTMLElement).click());
+  const toast = page.locator('.toast');
+  await expect(toast).toHaveText('초대 링크 복사됨');
+  await page.clock.fastForward(1000);
+  await copy.evaluate(el => (el as HTMLElement).click());
+  await page.clock.fastForward(999);
+  await expect(toast).toHaveCount(1);
+  await page.clock.fastForward(1);
+  await expect(toast).toHaveCount(0);
 });
 
 test('room chat syncs, shows unread count and survives reconnecting', async ({ browser, page }) => {
