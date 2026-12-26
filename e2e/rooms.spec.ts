@@ -46,6 +46,17 @@ test('choices, optional names and disconnections stay in sync across four device
     await second.page.reload();
     await expect(second.page.locator('.mine .participant-name')).toHaveText('민지');
     await expect(second.page.getByTestId('my-status')).toHaveAttribute('data-choice', 'NO');
+    for (const view of [page, third.page]) {
+      for (const width of [390, 1024]) {
+        const previous = view.viewportSize()!;
+        await view.setViewportSize({ width, height: previous.height });
+        const offsets = await view.locator('.person-card').evaluateAll(cards =>
+          cards.map(card => card.querySelector('.avatar-disc')!.getBoundingClientRect().top - card.getBoundingClientRect().top)
+        );
+        expect(Math.max(...offsets) - Math.min(...offsets)).toBeLessThanOrEqual(1);
+        await view.setViewportSize(previous);
+      }
+    }
     await page.screenshot({ path: 'test-results/room-desktop.png', fullPage: true });
     await third.page.screenshot({ path: 'test-results/room-ipad-portrait.png', fullPage: true });
     const dimensions = await third.page.evaluate(() => ({ width: innerWidth, scroll: document.documentElement.scrollWidth }));
