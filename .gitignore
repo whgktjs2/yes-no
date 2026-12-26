@@ -11,3 +11,4 @@ playwright-report/
 *.log
 .DS_Store
 YES-NO-source.zip
+test-results-*/
