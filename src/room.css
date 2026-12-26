@@ -9,6 +9,12 @@
 .chat-history .chat-empty { margin: auto; }
 .latest-chat { align-self: center; margin: 0 0 6px; padding: 8px 16px; border: 0; border-radius: 20px; background: #242622; color: white; }
 
+.dialog.name-dialog { padding: 20px; }
+.name-dialog h2 { margin: 0 36px 16px 0; font-size: 19px; }
+.name-dialog .name-form { margin: 0; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
+.name-form .share-input { min-width: 0; font-size: 16px; padding: 10px 12px; }
+.name-form .primary-button { padding: 10px 18px; font-size: 15px; }
+
 .people-grid {
   --columns: 3;
   display: grid;
