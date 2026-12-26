@@ -29,6 +29,10 @@ function ChatPanel({ messages, selfId, connected, enabled, send, onClose }: {
   const [text, setText] = useState('');
   const [messageMenu, setMessageMenu] = useState<string | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+  const keepInputFocus = (event: React.MouseEvent<HTMLButtonElement>) => {
+    if (document.activeElement === inputRef.current) event.preventDefault();
+  };
   useEffect(() => {
     const frame = requestAnimationFrame(() => listRef.current?.scrollTo({ top: listRef.current.scrollHeight, behavior: 'smooth' }));
     return () => cancelAnimationFrame(frame);
@@ -37,7 +41,10 @@ function ChatPanel({ messages, selfId, connected, enabled, send, onClose }: {
     event.preventDefault();
     const value = text.trim();
     if (!value || [...value].length > 200 || !connected || !enabled) return;
-    if (send({ type: 'chat', text: value })) setText('');
+    if (send({ type: 'chat', text: value })) {
+      inputRef.current?.focus({ preventScroll: true });
+      setText('');
+    }
   };
   return <><button type="button" className="chat-backdrop" onClick={onClose} aria-label="채팅창 바깥을 눌러 닫기" /><aside className="chat-panel" role="dialog" aria-modal="false" aria-labelledby="chat-title">
     <header><div><h2 id="chat-title">방 채팅</h2><span>최근 메시지 50개</span></div><button className="icon-button" onClick={onClose} aria-label="채팅 닫기"><Icon name="close" /></button></header>
@@ -52,7 +59,7 @@ function ChatPanel({ messages, selfId, connected, enabled, send, onClose }: {
       </article> }) : <p className="chat-empty">아직 메시지가 없습니다.<br />먼저 짧은 인사를 보내 보세요.</p>}
     </div>
     {!enabled && <p className="chat-locked" role="status">관리자가 전체 채팅을 잠갔습니다.</p>}
-    <form className="chat-form" onSubmit={submit}><textarea value={text} onChange={event => setText(event.target.value)} onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }} maxLength={200} rows={2} placeholder={!enabled ? '현재 채팅이 잠겨 있습니다' : connected ? '메시지를 입력하세요' : '연결을 확인하고 있어요'} disabled={!connected || !enabled} aria-label="채팅 메시지" /><button type="submit" disabled={!connected || !enabled || !text.trim()} aria-label="메시지 보내기"><Icon name="send" /></button><small>{[...text].length}/200</small></form>
+    <form className="chat-form" onSubmit={submit}><textarea ref={inputRef} value={text} onChange={event => setText(event.target.value)} onKeyDown={event => { if (!event.nativeEvent.isComposing && event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }} maxLength={200} rows={2} placeholder={!enabled ? '현재 채팅이 잠겨 있습니다' : connected ? '메시지를 입력하세요' : '연결을 확인하고 있어요'} disabled={!connected || !enabled} aria-label="채팅 메시지" /><button type="submit" onPointerDown={keepInputFocus} onMouseDown={keepInputFocus} disabled={!connected || !enabled || !text.trim()} aria-label="메시지 보내기"><Icon name="send" /></button><small>{[...text].length}/200</small></form>
   </aside></>;
 }
 

@@ -220,6 +220,7 @@ test('room chat syncs, shows unread count and survives reconnecting', async ({ b
     await other.page.waitForTimeout(750);
     await other.page.getByRole('textbox', { name: '채팅 메시지' }).fill('연속 메시지');
     await other.page.getByRole('button', { name: '메시지 보내기' }).click();
+    await expect(other.page.getByRole('textbox', { name: '채팅 메시지' })).toBeFocused();
     await expect(page.locator('.chat-message p')).toHaveText(['안녕하세요', '연속 메시지']);
     await expect(page.locator('.chat-sender')).toHaveCount(1);
     await expect.poll(() => page.locator('.chat-list').evaluate(element => Math.abs(element.scrollHeight - element.scrollTop - element.clientHeight) < 3)).toBe(true);
