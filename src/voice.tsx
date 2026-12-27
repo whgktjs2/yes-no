@@ -45,10 +45,10 @@ export function VoiceControls({ room, connected, enabled, selfId, send, onSpeaki
 
   const audioContextRef = useRef<AudioContext | null>(null);
   const remoteAudioContextRef = useRef<AudioContext | null>(null);
-  const generation = useRef(0);
-  const connectingRef = useRef(false);
-  const manualLeaveRef = useRef(false);
-  const recoveringRef = useRef(false);
+  const resumeVoice = useRef(false);
+  const recoveryAttempts = useRef(0);
+  const operation = useRef<AbortController | null>(null);
+  const serial = useRef(Promise.resolve());
   const remoteSpeakers = useRef(new Set<string>());
   const localSpeaking = useRef(false);
 
@@ -74,28 +74,42 @@ export function VoiceControls({ room, connected, enabled, selfId, send, onSpeaki
     onSpeakingChange(ids);
   };
 
-  const leave = (manual = true) => {
-    manualLeaveRef.current = manual;
-    connectingRef.current = false;
-    recoveringRef.current = false;
+  const disconnect = () => {
+    operation.current?.abort();
+    operation.current = null;
     setReconnecting(false);
+    setError('');
     remoteSpeakers.current.clear();
     localSpeaking.current = false;
     onSpeakingChange(new Set());
     send({ type: 'voice', joined: false, muted: true, reconnecting: false });
-    generation.current++;
     const current = meetingRef.current;
     meetingRef.current = null;
     setMeeting(null);
     setMuted(true);
     setStatus('idle');
-    if (current) void current.leave().catch(() => {});
+    if (current) serial.current = serial.current.then(() => current.leave()).catch(() => {});
+  };
+
+  const leave = () => {
+    resumeVoice.current = false;
+    recoveryAttempts.current = 0;
+    disconnect();
   };
 
   useEffect(() => {
-    if (!connected || !enabled) leave(false);
+    if (!enabled) leave();
+    else if (!connected) disconnect();
+    else if (resumeVoice.current && !meetingRef.current) join(true);
   }, [connected, enabled, room]);
-  useEffect(() => () => { generation.current++; if (meetingRef.current) void meetingRef.current.leave().catch(() => {}); }, [room]);
+
+  useEffect(() => () => {
+    operation.current?.abort();
+    resumeVoice.current = false;
+    const current = meetingRef.current;
+    meetingRef.current = null;
+    if (current) void current.leave().catch(() => {});
+  }, [room]);
 
   useEffect(() => {
     if (!meeting) return;
@@ -195,69 +209,88 @@ export function VoiceControls({ room, connected, enabled, selfId, send, onSpeaki
     };
   }, [meeting, muted, selfId, onSpeakingChange]);
 
-  const join = async (automatic = false) => {
-    if (!connected || !enabled || connectingRef.current) return;
-    connectingRef.current = true;
-    manualLeaveRef.current = false;
-    recoveringRef.current = automatic;
+  const join = (automatic = false) => {
+    if (!connected || !enabled || operation.current || meetingRef.current) return;
+    if (!automatic) recoveryAttempts.current = 0;
+    const controller = new AbortController();
+    const { signal } = controller;
+    operation.current = controller;
     setReconnecting(automatic);
-    if (automatic) send({ type: 'voice', joined: false, muted: true, reconnecting: true });
-    const currentGeneration = ++generation.current;
     setStatus('joining');
     setError('');
-    for (let attempt = 1; attempt <= 3; attempt++) {
-      let client: Meeting | null = null;
-      try {
-        if (attempt > 1) setError(`음성 자동 재연결 중 (${attempt}/3)`);
-        const response = await fetch(`${API_URL}/api/rooms/${room}/voice`, {
-          method: 'POST', headers: { 'X-Room-Token': tokenFor(room) }, signal: AbortSignal.timeout(15_000),
-        });
-        const data = await response.json() as { authToken?: string; error?: string };
-        if (!response.ok || !data.authToken) throw new Error(data.error || '음성 참여 토큰을 받지 못했습니다.');
-        client = await RealtimeKitClient.init({ authToken: data.authToken,
-          defaults: { audio: false, video: false, autoSwitchAudioDevice: true } });
-        if (generation.current !== currentGeneration) { await client.leave().catch(() => {}); return; }
-        await client.join();
-        if (generation.current !== currentGeneration) { await client.leave().catch(() => {}); return; }
-        await client.self.disableAudio();
-        meetingRef.current = client;
-        setMeeting(client);
-        setMuted(true);
-        setStatus('joined');
-        setError('');
-        send({ type: 'voice', joined: true, muted: true, reconnecting: false });
-        recoveringRef.current = false;
-        setReconnecting(false);
-        connectingRef.current = false;
-        return;
-      } catch (cause) {
-        if (client) await client.leave().catch(() => {});
-        if (generation.current !== currentGeneration) return;
-        if (attempt < 3) {
-          await new Promise(resolve => setTimeout(resolve, attempt * 1_000));
-          continue;
+    if (automatic) send({ type: 'voice', joined: false, muted: true, reconnecting: true });
+
+    // Wait for previous SDK operations, including a cancelled join, to finish leaving.
+    serial.current = serial.current.then(async () => {
+      while (!signal.aborted && recoveryAttempts.current < 3) {
+        if (automatic || recoveryAttempts.current > 0) {
+          const delay = 400 * 2 ** recoveryAttempts.current + Math.random() * 1600;
+          await new Promise<void>(resolve => {
+            const done = () => {
+              clearTimeout(timer);
+              signal.removeEventListener('abort', done);
+              resolve();
+            };
+            const timer = window.setTimeout(done, delay);
+            signal.addEventListener('abort', done, { once: true });
+          });
+          if (signal.aborted) return;
         }
-        setError(cause instanceof Error ? `${cause.message} 자동 재연결을 3회 시도했습니다.` : '음성 자동 재연결을 3회 시도했지만 실패했습니다.');
-        setStatus('error');
-        send({ type: 'voice', joined: false, muted: true, reconnecting: false });
+        let client: Meeting | null = null;
+        const controllerForToken = new AbortController();
+        const timeout = window.setTimeout(() => controllerForToken.abort(), 15000);
+        const cancel = () => controllerForToken.abort();
+        signal.addEventListener('abort', cancel, { once: true });
+        try {
+          const response = await fetch(`${API_URL}/api/rooms/${room}/voice`, {
+            method: 'POST', headers: { 'X-Room-Token': tokenFor(room) }, signal: controllerForToken.signal,
+          });
+          const data = await response.json() as { authToken?: string; error?: string };
+          if (signal.aborted) return;
+          if (!response.ok || !data.authToken) throw new Error(data.error || '음성 참여 실패');
+          client = await RealtimeKitClient.init({ authToken: data.authToken,
+            defaults: { audio: false, video: false, autoSwitchAudioDevice: true } });
+          if (signal.aborted) return;
+          await client.join();
+          if (signal.aborted) return;
+          await client.self.disableAudio();
+          if (signal.aborted) return;
+          meetingRef.current = client;
+          resumeVoice.current = true;
+          recoveryAttempts.current = 0;
+          setMeeting(client);
+          setMuted(true);
+          setStatus('joined');
+          send({ type: 'voice', joined: true, muted: true, reconnecting: false });
+          return;
+        } catch (cause) {
+          if (signal.aborted) return;
+          if (++recoveryAttempts.current === 3) {
+            resumeVoice.current = false;
+            setStatus('error');
+            setError(cause instanceof Error ? cause.message : '3회 연결 실패');
+            send({ type: 'voice', joined: false, muted: true, reconnecting: false });
+          }
+        } finally {
+          clearTimeout(timeout);
+          signal.removeEventListener('abort', cancel);
+          if (client && meetingRef.current !== client) await client.leave().catch(() => {});
+        }
       }
-    }
-    recoveringRef.current = false;
-    setReconnecting(false);
-    connectingRef.current = false;
+    }).finally(() => {
+      if (operation.current === controller) {
+        operation.current = null;
+        setReconnecting(false);
+      }
+    });
   };
 
   useEffect(() => {
     if (!meeting) return;
     const recover = () => {
-      if (manualLeaveRef.current || recoveringRef.current || connectingRef.current) return;
-      recoveringRef.current = true;
-      meetingRef.current = null;
-      setMeeting(null);
-      setMuted(true);
-      send({ type: 'voice', joined: false, muted: true, reconnecting: true });
-      void meeting.leave().catch(() => {});
-      void join(true);
+      if (meetingRef.current !== meeting || !resumeVoice.current || !connected || !enabled) return;
+      disconnect();
+      join(true);
     };
     const onSocket = ({ state }: { state: string }) => { if (state === 'failed') recover(); };
     const onRoomLeft = ({ state }: { state: string }) => { if (state === 'disconnected' || state === 'failed') recover(); };
@@ -285,9 +318,12 @@ export function VoiceControls({ room, connected, enabled, selfId, send, onSpeaki
 
     // Safari requires microphone activation while the screen/headset action
     // still has user activation. Do this before awaiting the RTC client.
-    if (typeof mediaSession?.setMicrophoneActive === 'function') {
-      void mediaSession.setMicrophoneActive(nextMicActive).catch(() => {});
-    }
+    const reportMic = (value: boolean) => {
+      try {
+        void Promise.resolve(mediaSession?.setMicrophoneActive?.(value)).catch(() => {});
+      } catch { /* Optional headset integration. */ }
+    };
+    reportMic(nextMicActive);
     try {
       if (nextMicActive && !audioContextRef.current) {
         audioContextRef.current = new AudioContext();
@@ -298,15 +334,11 @@ export function VoiceControls({ room, connected, enabled, selfId, send, onSpeaki
       if (client !== meetingRef.current) return;
       setMuted(!client.self.audioEnabled);
       send({ type: 'voice', joined: true, muted: !client.self.audioEnabled, reconnecting: false });
-      if (typeof mediaSession?.setMicrophoneActive === 'function') {
-        void mediaSession.setMicrophoneActive(client.self.audioEnabled).catch(() => {});
-      }
+      reportMic(client.self.audioEnabled);
       setError('');
     } catch {
       if (client !== meetingRef.current) return;
-      if (typeof mediaSession?.setMicrophoneActive === 'function') {
-        void mediaSession.setMicrophoneActive(!nextMicActive).catch(() => {});
-      }
+      reportMic(!nextMicActive);
       if (nextMicActive && audioContextRef.current) {
         void audioContextRef.current.close();
         audioContextRef.current = null;
@@ -380,12 +412,13 @@ export function VoiceControls({ room, connected, enabled, selfId, send, onSpeaki
         onBlur={() => { if (holdMode && desired.current) void setMic(false); }} aria-label={holdMode ? "누르고 말하기" : muted ? "마이크 켜기" : "마이크 끄기"} aria-pressed={!muted}>
         <VoiceIcon name={muted ? 'micOff' : 'mic'} /><span>{holdMode ? (muted ? '꾹 눌러 말하기' : '송신 중') : muted ? '켜기' : '끄기'}</span>
       </button>
-      <button aria-label="음성 나가기" title="음성 나가기" className="voice-button leave-voice" type="button" onClick={() => leave(true)}>
+      <button aria-label="음성 나가기" title="음성 나가기" className="voice-button leave-voice" type="button" onClick={() => leave()}>
         <VoiceIcon name="leave" /><span>나가기</span>
       </button>
     </> : <button className="voice-button join-voice" type="button" onClick={() => void join(false)} disabled={!connected || status === 'joining'}>
       <VoiceIcon name="headset" /><span>{status === 'joining' ? (reconnecting ? '재연결 중…' : '연결 중…') : status === 'error' ? '음성 다시 연결' : '음성 참여'}</span>
     </button>}
+    {reconnecting && <button type="button" className="voice-button" onClick={leave}>재연결 취소</button>}
     {error && <span className="voice-error" role="alert"><strong>음성 연결 오류</strong>{error}</span>}
   </div>;
 }
