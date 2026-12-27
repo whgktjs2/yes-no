@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import RealtimeKitClient from '@cloudflare/realtimekit';
 import { API_URL, tokenFor } from './connection';
 
@@ -8,16 +8,36 @@ type MicrophoneMediaSession = Omit<MediaSession, 'setActionHandler'> & {
   setActionHandler(action: 'togglemicrophone', handler: (() => void) | null): void;
 };
 
-function RemoteParticipantAudio({ track }: { track: MediaStreamTrack }) {
+function RemoteParticipantAudio({ track, onBlocked }: { track: MediaStreamTrack; onBlocked: (audio: HTMLAudioElement, blocked: boolean) => void }) {
   const ref = useRef<HTMLAudioElement>(null);
   useEffect(() => {
     const audio = ref.current;
     if (!audio) return;
+    let current = true;
+    const play = () => {
+      void audio.play().catch(error => {
+        if (current && error.name === 'NotAllowedError') {
+          onBlocked(audio, true);
+        }
+      });
+    };
+    const clearBlocked = () => {
+      onBlocked(audio, false);
+    };
+    audio.addEventListener('playing', clearBlocked);
+    track.addEventListener('unmute', play);
     audio.srcObject = new MediaStream([track]);
-    void audio.play().catch(() => {});
-    return () => { audio.pause(); audio.srcObject = null; };
-  }, [track]);
-  return <audio ref={ref} className="remote-participant-audio" autoPlay playsInline />;
+    play();
+    return () => {
+      current = false;
+      audio.removeEventListener('playing', clearBlocked);
+      track.removeEventListener('unmute', play);
+      clearBlocked();
+      audio.pause();
+      audio.srcObject = null;
+    };
+  }, [track, onBlocked]);
+  return <audio ref={ref} className="remote-participant-audio" playsInline />;
 }
 
 export function VoiceIcon({ name }: { name: 'mic' | 'speaking' | 'micOff' | 'leave' | 'headset' }) {
@@ -41,6 +61,13 @@ export function VoiceControls({ room, connected, enabled, selfId, send, onSpeaki
   const [error, setError] = useState('');
   const [reconnecting, setReconnecting] = useState(false);
   const [remoteTracks, setRemoteTracks] = useState<RemoteTrack[]>([]);
+  const blockedAudio = useRef(new Set<HTMLAudioElement>());
+  const [needsPlayback, setNeedsPlayback] = useState(false);
+  const onBlocked = useCallback((audio: HTMLAudioElement, blocked: boolean) => {
+    if (blocked) blockedAudio.current.add(audio);
+    else blockedAudio.current.delete(audio);
+    setNeedsPlayback(blockedAudio.current.size > 0);
+  }, []);
   const meetingRef = useRef<Meeting | null>(null);
 
   const audioContextRef = useRef<AudioContext | null>(null);
@@ -55,17 +82,22 @@ export function VoiceControls({ room, connected, enabled, selfId, send, onSpeaki
 
   useEffect(() => {
     if (!meeting) { setRemoteTracks([]); return; }
-    let signature = '';
+    const participants = meeting.participants.joined;
     const sync = () => {
-      const tracks = meeting.participants.active.toArray()
-        .filter(participant => participant.audioTrack && participant.customParticipantId && participant.customParticipantId !== selfId)
-        .map(participant => ({ memberId: participant.customParticipantId!, track: participant.audioTrack! }));
-      const nextSignature = tracks.map(item => `${item.memberId}:${item.track.id}`).sort().join('|');
-      if (nextSignature !== signature) { signature = nextSignature; setRemoteTracks(tracks); }
+      const tracks = participants.toArray()
+        .filter(p => p.id !== meeting.self.id && p.audioTrack && p.audioTrack.readyState !== 'ended')
+        .map(p => ({ memberId: p.id, track: p.audioTrack! }));
+      setRemoteTracks(previous => previous.length === tracks.length &&
+        tracks.every((item, i) => previous[i].memberId === item.memberId && previous[i].track === item.track)
+        ? previous : tracks);
     };
+    const events = ['audioUpdate', 'participantsUpdate', 'participantJoined', 'participantLeft', 'participantsCleared'] as const;
+    for (const event of events) participants.on(event, sync);
     sync();
-    const timer = window.setInterval(sync, 350);
-    return () => { window.clearInterval(timer); setRemoteTracks([]); };
+    return () => {
+      for (const event of events) participants.off(event, sync);
+      setRemoteTracks([]);
+    };
   }, [meeting, selfId]);
 
   const updateSpeaking = () => {
@@ -400,7 +432,7 @@ export function VoiceControls({ room, connected, enabled, selfId, send, onSpeaki
 
 
   return <div className={`voice-controls ${status === 'joined' ? 'voice-controls-joined' : ''}`} aria-label="음성 대화">
-    {remoteTracks.map(({ memberId, track }) => <RemoteParticipantAudio key={`${memberId}:${track.id}`} track={track} />)}
+    {remoteTracks.map(({ memberId, track }) => <RemoteParticipantAudio key={`${memberId}:${track.id}`} track={track} onBlocked={onBlocked} />)}
     {!enabled ? <span className="voice-state voice-disabled"><i />음성 사용 중지</span> : status === 'joined' ? <>
       <div className="mode-switch">{[false,true].map(hold => <button type="button" key={String(hold)} aria-label={hold ? 'Hold · 누르고 말하기' : 'Always · 계속 말하기'} title={hold ? '누르고 말하기' : '계속 말하기'} aria-pressed={holdMode === hold} onClick={() => { if (hold !== holdMode) { void setMic(false); setHoldMode(hold); } }}>{hold ? 'Hold' : 'Always'}</button>)}</div>
       <button className={`voice-button mic-button ${muted ? '' : 'mic-active'}`} type="button" onClick={() => { if (!holdMode) void setMic(!meetingRef.current?.self.audioEnabled); }}
@@ -418,6 +450,9 @@ export function VoiceControls({ room, connected, enabled, selfId, send, onSpeaki
     </> : <button className="voice-button join-voice" type="button" onClick={() => void join(false)} disabled={!connected || status === 'joining'}>
       <VoiceIcon name="headset" /><span>{status === 'joining' ? (reconnecting ? '재연결 중…' : '연결 중…') : status === 'error' ? '음성 다시 연결' : '음성 참여'}</span>
     </button>}
+    {needsPlayback && meeting && <button type="button" className="voice-button" onClick={() => {
+      for (const audio of blockedAudio.current) void audio.play().catch(() => {});
+    }}>상대방 소리 켜기</button>}
     {reconnecting && <button type="button" className="voice-button" onClick={leave}>재연결 취소</button>}
     {error && <span className="voice-error" role="alert"><strong>음성 연결 오류</strong>{error}</span>}
   </div>;

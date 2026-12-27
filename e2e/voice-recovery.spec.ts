@@ -14,7 +14,15 @@ test('voice recovery respects membership, mute, cancellation and retry limits', 
         const events = new EventTarget();
         const emitter = { on: events.addEventListener.bind(events), off: events.removeEventListener.bind(events) };
         window.dropVoice = () => events.dispatchEvent(Object.assign(new Event('socketConnectionUpdate'), {state:'failed'}));
-        return {meta: emitter, participants: {active:{toArray:()=>[]}},
+        const joinedEvents = new EventTarget();
+        const peers = [];
+        window.publishRemote = () => {
+          const context = new AudioContext();
+          const track = context.createMediaStreamDestination().stream.getAudioTracks()[0];
+          peers.push({id:'remote',audioTrack:track});
+          joinedEvents.dispatchEvent(new Event('audioUpdate'));
+        };
+        return {meta: emitter, participants: {active:{toArray:()=>[]}, joined:{on:joinedEvents.addEventListener.bind(joinedEvents),off:joinedEvents.removeEventListener.bind(joinedEvents),toArray:()=>peers}},
           self: {...emitter, audioEnabled:false, enableAudio(){this.audioEnabled=true; events.dispatchEvent(Object.assign(new Event('audioUpdate'),{audioEnabled:true}))}, disableAudio(){this.audioEnabled=false}},
           async join(){}, async leave(){} };
       }};
@@ -38,6 +46,19 @@ test('voice recovery respects membership, mute, cancellation and retry limits', 
   const join = page.locator('.join-voice');
   await render();
   await join.click();
+  await mic.waitFor();
+  await page.evaluate(() => {
+    let first = true;
+    HTMLMediaElement.prototype.play = async function () {
+      if (first) { first = false; throw new DOMException('Blocked', 'NotAllowedError'); }
+      this.dispatchEvent(new Event('playing'));
+    };
+    (window as any).publishRemote();
+  });
+  const playback = page.getByRole('button', { name: '상대방 소리 켜기' });
+  await playback.click();
+  await expect(playback).toHaveCount(0);
+  await expect(mic).toHaveAttribute('aria-pressed','false');
   await mic.click();
   await expect(mic).toHaveAttribute('aria-pressed','true');
   await render(false);
