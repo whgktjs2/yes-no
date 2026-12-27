@@ -34,6 +34,11 @@ test('official Cloudflare usage replaces history and keeps only usage after sync
   assert.equal(reconciledVoiceMinutes(usage, official), 75);
 });
 
+test('default limit allows 29,999 minutes and stops at 30,000 without approval', () => {
+  assert.equal(voiceLimitPolicy(29_999, 30_000, 30_000, false).limitReached, false);
+  assert.equal(voiceLimitPolicy(30_000, 30_000, 30_000, false).limitReached, true);
+});
+
 test('voice stops at 7,500 minutes unless the owner allows use up to 30,000 minutes', () => {
   assert.deepEqual(voiceLimitPolicy(7_500, 7_500, 30_000, false), { limitMinutes: 7_500, limitReached: true });
   assert.deepEqual(voiceLimitPolicy(7_500, 7_500, 30_000, true), { limitMinutes: 30_000, limitReached: false });

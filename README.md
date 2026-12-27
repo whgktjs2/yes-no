@@ -173,7 +173,7 @@ npm run dev
 
 - `ALLOWED_ORIGINS`: API 접속을 허용할 웹 출처. 운영 환경은 `https://whgktjs2.github.io`만 허용합니다.
 - `TURNSTILE_SITE_KEY`: 브라우저에서 사용하는 공개 Turnstile 사이트 키입니다.
-- `VOICE_MONTHLY_LIMIT_MINUTES`: 기본 음성 중지 기준. 현재 `7500`입니다.
+- `VOICE_MONTHLY_LIMIT_MINUTES`: 기본 음성 중지 기준. 현재 `30000`입니다.
 - `VOICE_MONTHLY_EXTENDED_LIMIT_MINUTES`: 관리자 승인 후 최대 기준. 현재 `30000`입니다.
 - `VITE_API_URL`: 배포된 Worker 주소입니다.
 - `VITE_BASE_PATH`: GitHub Pages 저장소 경로이며 현재 `/yes-no/`입니다.

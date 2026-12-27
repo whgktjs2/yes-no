@@ -7,8 +7,8 @@ export function Admin() {
   const [enabled, setEnabled] = useState(false);
   const [chatEnabled, setChatEnabled] = useState(true);
   const [usedMinutes, setUsedMinutes] = useState(0);
-  const [limitMinutes, setLimitMinutes] = useState(7500);
-  const [softLimitMinutes, setSoftLimitMinutes] = useState(7500);
+  const [limitMinutes, setLimitMinutes] = useState(30000);
+  const [softLimitMinutes, setSoftLimitMinutes] = useState(30000);
   const [hardLimitMinutes, setHardLimitMinutes] = useState(30000);
   const [overageAllowed, setOverageAllowed] = useState(false);
   const [usageSource, setUsageSource] = useState<'cloudflare' | 'estimated'>('estimated');

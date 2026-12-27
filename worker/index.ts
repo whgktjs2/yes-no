@@ -24,7 +24,7 @@ interface Env {
 interface Attachment { memberId?: string; lastSeen: number; visible: boolean; lastChange?: number; lastChat?: number; remoteIp?: string }
 const HEARTBEAT_TIMEOUT = 25_000;
 const CHECK_INTERVAL = 5_000;
-const DEFAULT_VOICE_MONTHLY_LIMIT_MINUTES = 7_500;
+const DEFAULT_VOICE_MONTHLY_LIMIT_MINUTES = 30_000;
 const DEFAULT_VOICE_MONTHLY_EXTENDED_LIMIT_MINUTES = 30_000;
 const json = (data: unknown, status = 200) => Response.json(data, { status });
 const origins = (env: Env) => env.ALLOWED_ORIGINS.split(',').map(s => s.trim()).filter(Boolean);
